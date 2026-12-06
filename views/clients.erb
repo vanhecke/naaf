@@ -1,129 +1,82 @@
-<% if session["oneshot_privkey"] %>
-  <div class="notification is-warning">
-    <strong>A generated private key is waiting for a one-time download.</strong>
-    Download the <code>.conf</code> (or scan the QR) for the client you just added —
-    the key is injected once and never stored. After the first download it is gone;
-    to reissue, delete and re-add the client.
-  </div>
-<% end %>
-
 <% if @wstunnel_unprovisioned %>
-  <%# Deliberately not is-warning: the one-shot-key banner above already is, and %>
-  <%# two identical yellow banners stack into one indistinguishable block. %>
-  <div class="notification is-danger is-light">
-    <strong>wstunnel is enabled but not provisioned.</strong>
-    No path prefix has reached this process, so every <code>split·ws</code> config
-    it could hand out would dial a path the server rejects. Run
-    <code>./deploy.sh --step 65-wstunnel</code> — it writes the prefix to
-    <code>/etc/naaf/wstunnel.env</code> and restarts naaf.
-  </div>
+  <%= render("partials/wstunnel_notice") %>
 <% end %>
 
-<div class="level">
-  <div class="level-left">
-    <h1 class="title level-item">Clients</h1>
-  </div>
-  <div class="level-right">
-    <span class="tag naaf-chip level-item">
-      subnet <%= @settings[:wg_subnet] %> · gateway <%= @settings[:server_ip] %><% if @proxy %> · SOCKS5 <%= @proxy %><% end %>
-    </span>
-  </div>
-</div>
-
-<%# A literal hash rather than a constant: Roda compiles this template into a %>
-<%# method on the app, where a Naaf::-nested constant does not resolve %>
-<%# unqualified (hence Naaf::Format.ago below), and spelling out a full path for %>
-<%# three display strings buys nothing. The separator is U+00B7 MIDDLE DOT. %>
-<% flavor_labels = {
-     "split-nodns" => "split·nodns",
-     "split-ws" => "split·ws",
-     "split-ws-nodns" => "split·ws·nodns"
-   } %>
-
-<% if @clients.empty? %>
-  <div class="notification">No clients yet. Add your first one below.</div>
-<% else %>
-  <table class="table is-fullwidth is-striped is-hoverable">
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Hostname</th>
-        <th>VPN IP</th>
-        <th>Status</th>
-        <th>Last handshake</th>
-        <th>Public key</th>
-        <th>Config</th>
-        <th></th>
-      </tr>
-    </thead>
-    <tbody>
-      <% @clients.each do |c| %>
-        <tr>
-          <td><%= h(c[:name]) %></td>
-          <td><code><%= h(c[:hostname]) %>.<%= h(@settings[:dns_domain]) %></code></td>
-          <td><code><%= h(c[:wg_ip]) %></code></td>
-          <td>
-            <% if c[:enabled] %>
-              <span class="tag is-success">enabled</span>
-            <% else %>
-              <span class="tag naaf-chip">disabled</span>
+<section class="nf-box nf-box--plain">
+  <h1 class="nf-box__title">clients</h1>
+  <div class="nf-box__body">
+    <% if @clients.empty? %>
+      <p class="naaf-empty">No clients yet. Add your first one below.</p>
+    <% else %>
+      <div class="nf-tablewrap">
+        <table class="nf-table">
+          <thead>
+            <tr>
+              <th aria-sort="ascending">Name</th>
+              <th>VPN IP</th>
+              <th>DNS name</th>
+              <th>Status</th>
+              <th class="nf-num">Handshake</th>
+              <th>Opens</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @clients.each do |c| %>
+              <% word, tone = peer_state(c) %>
+              <% services = @exposed_count[c[:id]].to_i %>
+              <% forwards = @forward_count[c[:id]].to_i %>
+              <tr>
+                <td><a href="/clients/<%= c[:id] %>"><%= h(c[:name]) %></a></td>
+                <td class="nf-mono nf-mono--ink"><%= h(c[:wg_ip]) %></td>
+                <td class="nf-mono"><%= h(c[:hostname]) %>.<%= h(@settings[:dns_domain]) %></td>
+                <td><span class="nf-label nf-label--<%= tone %>"><%= word %></span></td>
+                <td class="nf-num nf-small"><%= fmt.ago(c[:last_handshake_at]) %></td>
+                <td class="nf-small">
+                  <% if services.zero? && forwards.zero? %>
+                    &mdash;
+                  <% else %>
+                    <%= [(services.positive? ? "#{services} service#{"s" if services != 1}" : nil),
+                         (forwards.positive? ? "#{forwards} forward#{"s" if forwards != 1}" : nil)].compact.join(", ") %>
+                  <% end %>
+                </td>
+              </tr>
             <% end %>
-          </td>
-          <td><%= Naaf::Format.ago(c[:last_handshake_at]) %></td>
-          <td><code title="<%= h(c[:pubkey]) %>"><%= h(c[:pubkey][0, 12]) %>…</code></td>
-          <td>
-            <div class="buttons are-small has-addons">
-              <% @flavors.each do |f| %>
-                <a class="button" href="/clients/<%= c[:id] %>/config/<%= f %>"><%= h(flavor_labels.fetch(f, f)) %></a>
-              <% end %>
-              <%# Outside the loop on purpose: there is exactly one QR and it is %>
-              <%# always for `split`. The ws flavors have none — their [Interface] %>
-              <%# hooks make wireguard-apple/-android throw %>
-              <%# interfaceHasUnrecognizedKey — and /qr refuses them. %>
-              <a class="button is-link is-light" href="/clients/<%= c[:id] %>/qr/split" target="_blank" rel="noopener">QR</a>
-            </div>
-          </td>
-          <td>
-            <form method="post" action="/clients/<%= c[:id] %>/toggle" class="mb-2">
-              <%= csrf_tag("/clients/#{c[:id]}/toggle") %>
-              <button class="button is-small" type="submit"><%= c[:enabled] ? "Disable" : "Enable" %></button>
-            </form>
-            <details>
-              <summary class="button is-small is-danger is-light">Delete</summary>
-              <form method="post" action="/clients/<%= c[:id] %>/delete" class="mt-2">
-                <%= csrf_tag("/clients/#{c[:id]}/delete") %>
-                <button class="button is-small is-danger" type="submit">Confirm delete</button>
-              </form>
-            </details>
-          </td>
-        </tr>
-      <% end %>
-    </tbody>
-  </table>
-<% end %>
-
-<hr>
-
-<h2 class="title is-5">Add client</h2>
-<form method="post" action="/clients">
-  <%= csrf_tag("/clients") %>
-  <div class="field is-grouped is-grouped-multiline">
-    <div class="control">
-      <label class="label">Name</label>
-      <input class="input" type="text" name="name" placeholder="laptop" required>
-    </div>
-    <div class="control">
-      <label class="label">Hostname</label>
-      <input class="input" type="text" name="hostname" placeholder="laptop" required>
-    </div>
-    <div class="control is-expanded">
-      <label class="label">Public key <span class="has-text-grey">(optional — paste to keep your key off the server)</span></label>
-      <input class="input" type="text" name="pubkey" placeholder="leave blank to generate server-side">
-    </div>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
   </div>
-  <div class="field">
-    <div class="control">
-      <button class="button is-primary" type="submit">Add client &amp; apply</button>
-    </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="add-client">
+  <h2 class="nf-box__title">add client</h2>
+  <div class="nf-box__body">
+    <form method="post" action="/clients" class="naaf-form">
+      <%= csrf_tag("/clients") %>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Name</span>
+          <input class="nf-input" type="text" name="name" placeholder="laptop" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Hostname</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="hostname" placeholder="laptop" required>
+          <span class="nf-field__hint">Also its DNS name: laptop.<%= h(@settings[:dns_domain]) %></span>
+        </label>
+      </div>
+      <details class="naaf-more">
+        <summary>Bring your own key</summary>
+        <label class="nf-field">
+          <span class="nf-field__label">Public key (optional)</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="pubkey" autocomplete="off"
+                 placeholder="Leave empty: naaf generates the keys">
+          <span class="nf-field__hint">Paste one to keep the private key off the server. There is then no private key to hand out.</span>
+        </label>
+      </details>
+      <div class="nf-btnrow">
+        <button class="nf-btn nf-btn--primary" type="submit">Add client</button>
+        <span class="nf-small">Opens the new client's page with its config ready.</span>
+      </div>
+    </form>
   </div>
-</form>
+</section>

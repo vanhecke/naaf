@@ -1,54 +1,21 @@
-<div class="box naaf-tile">
-  <h2 class="title is-6">Network &amp; policy</h2>
-
-  <table class="table is-fullwidth is-narrow is-size-7">
-    <tbody>
-      <tr><th>Subnet</th><td class="naaf-num"><code><%= h(fmt.dash(s.policy[:subnet])) %></code></td></tr>
-      <tr><th>Gateway</th><td class="naaf-num"><code><%= h(fmt.dash(s.policy[:server_ip])) %></code></td></tr>
-      <tr>
-        <th>Endpoint</th>
-        <td class="naaf-num">
-          <code><%= h(fmt.dash(s.policy[:endpoint])) %>:<%= h(fmt.dash(s.policy[:listen_port])) %></code>
-        </td>
-      </tr>
-      <tr>
-        <th>DNS</th>
-        <td class="naaf-num">
-          <code>.<%= h(fmt.dash(s.policy[:dns_domain])) %></code>
-          via <code><%= h(fmt.dash(s.policy[:dns_upstream])) %></code>
-        </td>
-      </tr>
-      <tr>
-        <th>Interfaces</th>
-        <td class="naaf-num">
-          <code><%= h(fmt.dash(s.policy[:wg_interface])) %></code> /
-          <code><%= h(fmt.dash(s.policy[:wan_interface])) %></code>
-        </td>
-      </tr>
-    </tbody>
-  </table>
-
-  <div class="tags">
-    <a class="tag naaf-chip" href="/clients">
-      clients <span class="naaf-num ml-1"><%= s.policy[:enabled] %>/<%= s.policy[:clients] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/exposed-ports">
-      exposed ports <span class="naaf-num ml-1"><%= s.policy[:exposed_ports] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/port-forwards">
-      forwards <span class="naaf-num ml-1"><%= s.policy[:port_forwards_enabled] %>/<%= s.policy[:port_forwards] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/sites">
-      sites <span class="naaf-num ml-1"><%= s.policy[:sites] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/extra-routes">
-      routes <span class="naaf-num ml-1"><%= s.policy[:extra_routes] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/dns-records">
-      dns records <span class="naaf-num ml-1"><%= s.policy[:dns_records] %></span>
-    </a>
-    <a class="tag naaf-chip" href="/dns-records#conditional-forwarding">
-      dns forwarding <span class="naaf-num ml-1"><%= s.policy[:dns_forwarders] %></span>
-    </a>
+<section class="nf-box nf-box--plain">
+  <h2 class="nf-box__title">network and policy</h2>
+  <div class="nf-box__body naaf-stack">
+    <dl class="nf-stats">
+      <dt>Subnet</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(s.policy[:subnet])) %></dd>
+      <dt>Gateway</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(s.policy[:server_ip])) %></dd>
+      <dt>Endpoint</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(s.policy[:endpoint])) %>:<%= h(fmt.dash(s.policy[:listen_port])) %></dd>
+      <dt>DNS</dt><dd><span class="nf-mono nf-mono--ink">.<%= h(fmt.dash(s.policy[:dns_domain])) %></span> via <span class="nf-mono nf-mono--ink"><%= h(fmt.dash(s.policy[:dns_upstream])) %></span></dd>
+      <dt>Interfaces</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(s.policy[:wg_interface])) %> / <%= h(fmt.dash(s.policy[:wan_interface])) %></dd>
+    </dl>
+    <div class="naaf-chips">
+      <a class="naaf-chip" href="/clients">clients <span class="naaf-num"><%= s.policy[:enabled] %>/<%= s.policy[:clients] %></span></a>
+      <a class="naaf-chip" href="/access#expose">exposed services <span class="naaf-num"><%= s.policy[:exposed_ports] %></span></a>
+      <a class="naaf-chip" href="/access#forward">forwards <span class="naaf-num"><%= s.policy[:port_forwards_enabled] %>/<%= s.policy[:port_forwards] %></span></a>
+      <a class="naaf-chip" href="/sites">sites <span class="naaf-num"><%= s.policy[:sites] %></span></a>
+      <a class="naaf-chip" href="/routing">routes <span class="naaf-num"><%= s.policy[:extra_routes] %></span></a>
+      <a class="naaf-chip" href="/dns">dns records <span class="naaf-num"><%= s.policy[:dns_records] %></span></a>
+      <a class="naaf-chip" href="/dns#conditional-forwarding">dns forwarding <span class="naaf-num"><%= s.policy[:dns_forwarders] %></span></a>
+    </div>
   </div>
-</div>
+</section>

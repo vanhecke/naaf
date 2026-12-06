@@ -1,0 +1,262 @@
+<% c = @client %>
+<% word, tone = peer_state(c) %>
+<% here = "/clients/#{c[:id]}" %>
+<%# One row per flavor the box can hand out. The ws pair appear only when
+    NAAF_WSTUNNEL_ENABLED=1. QR is offered for the three flavors a phone app
+    accepts; the ws flavors carry PreUp hooks the mobile apps reject. %>
+<% modes = {
+     "split" => ["Split tunnel", "The VPN, sites and routes go through the hub; everything else stays local. DNS through the hub."],
+     "split-nodns" => ["Split tunnel, no DNS", "Same routes; the device keeps its own resolver."],
+     "full" => ["Full tunnel", "All traffic goes through the hub" + (Naaf.db[:exits].where(enabled: true).count.positive? ? " and leaves through the internet exit." : " and leaves through its WAN.")],
+     "split-ws" => ["Split over wstunnel", "Split tunnel carried over TLS on TCP. wg-quick only."],
+     "split-ws-nodns" => ["Split over wstunnel, no DNS", "The same, keeping the device's resolver. wg-quick only."]
+   } %>
+
+<p class="naaf-crumb"><a href="/clients">clients</a> &rsaquo; <%= h(c[:name]) %></p>
+
+<% if @wstunnel_unprovisioned %>
+  <%= render("partials/wstunnel_notice") %>
+<% end %>
+
+<% if @key_waiting %>
+  <div class="nf-notice nf-notice--warn" role="status"><span>
+    <b>A generated private key is waiting for a one-time download.</b>
+    Download a config or scan the QR now: the key is put into the file once and
+    never stored. After the first download it is gone; to reissue, delete and
+    re-add the client.
+  </span></div>
+<% end %>
+
+<section class="nf-box nf-box--plain">
+  <h1 class="nf-box__title"><%= h(c[:name]) %> <span class="nf-label nf-label--<%= tone %>"><%= word %></span></h1>
+  <div class="nf-box__body">
+    <dl class="nf-stats">
+      <dt>VPN IP</dt><dd class="nf-mono nf-mono--ink"><%= h(c[:wg_ip]) %></dd>
+      <dt>DNS names</dt><dd class="nf-mono nf-mono--ink"><%= h(c[:hostname]) %>.<%= h(@settings[:dns_domain]) %>, <%= h(c[:hostname]) %></dd>
+      <dt>Handshake</dt><dd><%= fmt.ago(c[:last_handshake_at]) %></dd>
+      <% if @peer %>
+        <dt>Endpoint</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(@peer[:endpoint])) %></dd>
+        <dt>Traffic</dt>
+        <dd>
+          <%= fmt.bps(@peer[:rx_bps]) %> in, <%= fmt.bps(@peer[:tx_bps]) %> out
+          <span class="nf-small">&middot; <%= fmt.bytes(@peer[:rx_bytes].to_i + @peer[:tx_bytes].to_i) %> total</span>
+        </dd>
+      <% end %>
+      <dt>Public key</dt><dd class="nf-mono naaf-keyline"><%= h(c[:pubkey]) %></dd>
+    </dl>
+    <% if @peer && !@peer[:rx_series].to_a.empty? %>
+      <div class="naaf-after">
+        <%= svg.sparkline(@peer[:rx_series], height: 28, label: "#{c[:name]} inbound throughput") %>
+      </div>
+    <% end %>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="config">
+  <h2 class="nf-box__title">config</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">Pick how this device should use the tunnel. The mode is a choice per download, not a setting: the same client can hold a split and a full config.</p>
+    <div class="nf-tablewrap">
+      <table class="nf-table">
+        <thead><tr><th>Tunnel mode</th><th>What it does</th><th></th></tr></thead>
+        <tbody>
+          <% @flavors.each do |f| %>
+            <% label, what = modes.fetch(f, [f, ""]) %>
+            <tr>
+              <td><b><%= h(label) %></b></td>
+              <td class="nf-small"><%= h(what) %></td>
+              <td class="nf-actions">
+                <a class="nf-btn nf-btn--sm" href="/clients/<%= c[:id] %>/config/<%= f %>">Download <%= h(config_filename(c[:hostname], f)) %></a>
+                <% unless Naaf::ConfigBuilder::WS_FLAVORS.include?(f) %>
+                  <a class="nf-btn nf-btn--sm" href="/clients/<%= c[:id] %>/qr/<%= f %>" target="_blank" rel="noopener">QR</a>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <% if @split_routes %>
+      <p class="nf-small">
+        Split configs send <span class="nf-mono nf-mono--ink"><%= h(@split_routes) %></span> through the hub.
+        <a href="/routing">Where these come from</a>.
+      </p>
+    <% else %>
+      <p class="nf-small">One of this client's routes covers the hub's own endpoint, so a split config cannot be built. Check <a href="/routing">routing</a>.</p>
+    <% end %>
+  </div>
+</section>
+
+<div class="naaf-grid2">
+  <section class="nf-box nf-box--plain" id="services">
+    <h2 class="nf-box__title">services other clients can reach</h2>
+    <div class="nf-box__body naaf-stack">
+      <% if @exposed.empty? %>
+        <p class="naaf-empty">None. Other clients can ping <%= h(c[:name]) %> and nothing else.</p>
+      <% else %>
+        <table class="nf-table">
+          <thead><tr><th>Port</th><th>What</th><th></th></tr></thead>
+          <tbody>
+            <% @exposed.each do |row| %>
+              <tr>
+                <td class="nf-mono nf-mono--ink"><%= row[:proto] %> <%= port_span(row) %></td>
+                <td class="nf-small"><%= h(row[:description].to_s) %></td>
+                <td class="nf-actions">
+                  <form method="post" action="/exposed-ports/<%= row[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/exposed-ports/#{row[:id]}/delete") %>
+                    <input type="hidden" name="return_to" value="<%= here %>">
+                    <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+      <form method="post" action="/exposed-ports" class="naaf-form">
+        <%= csrf_tag("/exposed-ports") %>
+        <input type="hidden" name="client_id" value="<%= c[:id] %>">
+        <input type="hidden" name="return_to" value="<%= here %>">
+        <div class="naaf-row">
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Protocol</span>
+            <span class="nf-select"><select name="proto"><option value="tcp">tcp</option><option value="udp">udp</option></select></span>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">Port or range</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="port" pattern="\d{1,5}(-\d{1,5})?" placeholder="22 or 8000-8100" required>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">What</span>
+            <input class="nf-input" type="text" name="description" placeholder="ssh">
+          </label>
+        </div>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Expose</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section class="nf-box nf-box--plain" id="forwards">
+    <h2 class="nf-box__title">port forwards from the internet</h2>
+    <div class="nf-box__body naaf-stack">
+      <% if @forwards.empty? %>
+        <p class="naaf-empty">None. Nothing on the internet can reach <%= h(c[:name]) %>.</p>
+      <% else %>
+        <table class="nf-table">
+          <thead><tr><th>Public</th><th>To port</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            <% @forwards.each do |row| %>
+              <tr>
+                <td class="nf-mono nf-mono--ink"><%= row[:proto] %> <%= row[:public_port] %></td>
+                <td class="nf-mono"><%= row[:target_port] %></td>
+                <td><span class="nf-label nf-label--<%= row[:enabled] ? "ok" : "off" %>"><%= row[:enabled] ? "ON" : "OFF" %></span></td>
+                <td class="nf-actions">
+                  <form method="post" action="/port-forwards/<%= row[:id] %>/toggle" class="naaf-inline">
+                    <%= csrf_tag("/port-forwards/#{row[:id]}/toggle") %>
+                    <input type="hidden" name="return_to" value="<%= here %>">
+                    <button class="nf-btn nf-btn--sm" type="submit"><%= row[:enabled] ? "Turn off" : "Turn on" %></button>
+                  </form>
+                  <form method="post" action="/port-forwards/<%= row[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/port-forwards/#{row[:id]}/delete") %>
+                    <input type="hidden" name="return_to" value="<%= here %>">
+                    <button class="nf-btn nf-btn--sm" type="submit">Delete</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+      <form method="post" action="/port-forwards" class="naaf-form">
+        <%= csrf_tag("/port-forwards") %>
+        <input type="hidden" name="client_id" value="<%= c[:id] %>">
+        <input type="hidden" name="return_to" value="<%= here %>">
+        <div class="naaf-row">
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Protocol</span>
+            <span class="nf-select"><select name="proto"><option value="tcp">tcp</option><option value="udp">udp</option></select></span>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">Public port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="public_port" min="1" max="65535" required>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">To port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="target_port" min="1" max="65535" required>
+          </label>
+        </div>
+        <p class="nf-field__hint">The ports this box needs for itself (SSH, WireGuard, wstunnel) are refused.</p>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Forward</button></div>
+      </form>
+    </div>
+  </section>
+</div>
+
+<section class="nf-box nf-box--plain" id="routes">
+  <h2 class="nf-box__title">extra routes for this client only</h2>
+  <div class="nf-box__body naaf-stack">
+    <% if @routes.empty? %>
+      <p class="naaf-empty">None. Global routes and site networks still apply; they live on <a href="/routing">routing</a>.</p>
+    <% else %>
+      <div class="naaf-chips">
+        <% @routes.each do |row| %>
+          <form method="post" action="/extra-routes/<%= row[:id] %>/delete" class="naaf-inline">
+            <%= csrf_tag("/extra-routes/#{row[:id]}/delete") %>
+            <input type="hidden" name="return_to" value="<%= here %>">
+            <span class="nf-mono nf-mono--ink"><%= h(row[:cidr]) %></span>
+            <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+          </form>
+        <% end %>
+      </div>
+    <% end %>
+    <form method="post" action="/extra-routes" class="naaf-form">
+      <%= csrf_tag("/extra-routes") %>
+      <input type="hidden" name="client_id" value="<%= c[:id] %>">
+      <input type="hidden" name="return_to" value="<%= here %>">
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Destination</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="cidr" placeholder="192.168.9.0/24" required>
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Add route</button></div>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="check">
+  <h2 class="nf-box__title">check a path from <%= h(c[:name]) %></h2>
+  <div class="nf-box__body">
+    <%= render("partials/check", locals: {id: "client", src: c[:wg_ip], settings: @settings, clients: [],
+                                          report: nil, error: nil}) %>
+  </div>
+</section>
+
+<section class="nf-danger">
+  <div class="nf-hazard"><span>DANGER ZONE</span></div>
+  <div class="nf-danger__row">
+    <% if c[:enabled] %>
+      <p><b>Disable <%= h(c[:name]) %>.</b> Removes the peer from the tunnel on the next apply. Its services and forwards stop until you enable it again.</p>
+    <% else %>
+      <p><b>Enable <%= h(c[:name]) %>.</b> Puts the peer back, with its services and forwards.</p>
+    <% end %>
+    <form method="post" action="/clients/<%= c[:id] %>/toggle" class="naaf-inline">
+      <%= csrf_tag("/clients/#{c[:id]}/toggle") %>
+      <button class="nf-btn" type="submit"><%= c[:enabled] ? "Disable" : "Enable" %></button>
+    </form>
+  </div>
+  <div class="nf-danger__row">
+    <% if @exit_carrier %>
+      <p><b><%= h(c[:name]) %> carries the internet exit.</b> It cannot be deleted, or disabled while the exit is on: IPAM would hand its address to someone else and the exit would dial them. Repoint or delete the exit on <a href="/routing#exit">routing</a> first.</p>
+    <% else %>
+      <p><b>Delete <%= h(c[:name]) %>.</b> Removes the peer, its DNS name, <%= @exposed.size %> service<%= "s" if @exposed.size != 1 %> and <%= @forwards.size %> forward<%= "s" if @forwards.size != 1 %>. A new config needs a new client.</p>
+      <details class="naaf-confirm">
+        <summary class="nf-btn nf-btn--danger">Delete client</summary>
+        <form method="post" action="/clients/<%= c[:id] %>/delete">
+          <%= csrf_tag("/clients/#{c[:id]}/delete") %>
+          <button class="nf-btn nf-btn--danger" type="submit">Yes, delete <%= h(c[:name]) %></button>
+        </form>
+      </details>
+    <% end %>
+  </div>
+</section>

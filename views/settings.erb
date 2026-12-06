@@ -1,119 +1,137 @@
-<div class="level">
-  <div class="level-left">
-    <h1 class="title level-item">Settings</h1>
+<% st = @settings %>
+<section class="nf-box nf-box--plain" id="hub">
+  <h1 class="nf-box__title">hub</h1>
+  <div class="nf-box__body naaf-stack">
+    <form method="post" action="/settings" class="naaf-form">
+      <%= csrf_tag("/settings") %>
+      <label class="nf-field">
+        <span class="nf-field__label">Endpoint host (blank: clients dial the IPv4 below)</span>
+        <input class="nf-input nf-mono nf-mono--ink" type="text" name="endpoint_host" value="<%= h(st[:endpoint_host]) %>" placeholder="sg.example.com">
+        <span class="nf-field__hint">When set, configs dial <span class="nf-mono nf-mono--ink">&lt;host&gt;:<%= st[:listen_port] %></span>: move the box by repointing DNS, with no config reissue.</span>
+      </label>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Endpoint IPv4</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="endpoint_v4" value="<%= h(st[:endpoint_v4]) %>" placeholder="203.0.113.5" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Endpoint IPv6 (optional)</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="endpoint_v6" value="<%= h(st[:endpoint_v6]) %>" placeholder="2001:db8::5">
+        </label>
+      </div>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">WAN interface</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="wan_interface" value="<%= h(st[:wan_interface]) %>" placeholder="eth0" required>
+        </label>
+        <label class="nf-field naaf-narrow">
+          <span class="nf-field__label">MTU</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="number" name="mtu" value="<%= st[:mtu] %>" min="1280" max="1500" required>
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Save</button></div>
+      </div>
+      <p class="nf-field__hint">Changing the host or MTU changes every config handed out from now on. The DNS domain and upstream are on <a href="/dns#zone">dns</a>.</p>
+    </form>
+
+    <p class="naaf-intro">
+      Set at provisioning time in <span class="nf-mono nf-mono--ink">naaf.conf</span> and shown read-only: changing
+      them re-binds the listeners or invalidates every issued config, so they need
+      a re-provision rather than an edit here.
+    </p>
+    <dl class="nf-stats">
+      <dt>VPN network</dt><dd class="nf-mono nf-mono--ink"><%= h(st[:wg_subnet]) %></dd>
+      <dt>Gateway</dt><dd class="nf-mono nf-mono--ink"><%= h(st[:server_ip]) %></dd>
+      <dt>Listen port</dt><dd class="nf-mono nf-mono--ink"><%= st[:listen_port] %></dd>
+      <dt>Interface</dt><dd class="nf-mono nf-mono--ink"><%= h(st[:wg_interface]) %></dd>
+      <dt>Public key</dt><dd class="nf-mono naaf-keyline"><%= h(st[:server_pubkey]) %></dd>
+    </dl>
   </div>
+</section>
+
+<div class="naaf-grid2">
+  <section class="nf-box nf-box--plain" id="features">
+    <h2 class="nf-box__title">features</h2>
+    <div class="nf-box__body naaf-stack">
+      <p class="nf-small">Switched in <span class="nf-mono nf-mono--ink">naaf.conf</span>; shown here so you know what this box offers.</p>
+      <% features = [
+           ["wstunnel", Naaf::ConfigBuilder.wstunnel?],
+           ["SOCKS5 proxy", !@proxy.nil?],
+           ["diagnostics", Naaf::Diagnostics.enabled?],
+           ["live dashboard push", Naaf::Config.bool("NAAF_METRICS_SSE")],
+           ["backups", @backups_enabled]
+         ] %>
+      <dl class="nf-stats">
+        <% features.each do |name, on| %>
+          <dt><%= name %></dt>
+          <dd><span class="nf-label nf-label--<%= on ? "ok" : "off" %>"><%= on ? "ON" : "OFF" %></span></dd>
+        <% end %>
+        <% if @proxy %>
+          <dt>SOCKS5 at</dt><dd class="nf-mono nf-mono--ink"><%= h(@proxy) %></dd>
+        <% end %>
+      </dl>
+    </div>
+  </section>
+
+  <section class="nf-box nf-box--plain" id="backups">
+    <h2 class="nf-box__title">backups</h2>
+    <div class="nf-box__body naaf-stack">
+      <p>
+        <% if @last_backup %>
+          Last: <span class="nf-mono nf-mono--ink"><%= h(@last_backup[:name]) %></span>
+          <span class="nf-small">(<%= @last_backup[:bytes] / 1024 %> KB)</span>
+        <% elsif @backups_enabled %>
+          <span class="nf-small">None yet.</span>
+        <% else %>
+          <span class="nf-label nf-label--warn">DISABLED</span>
+        <% end %>
+      </p>
+      <p class="nf-small">
+        Snapshots live in <span class="nf-mono nf-mono--ink"><%= h(@backup_dir) %></span> and contain the server
+        private key, so they are mode 0600 and deliberately not downloadable from
+        here. Copy one with <span class="nf-mono nf-mono--ink">scp</span>. See <span class="nf-mono nf-mono--ink">docs/BACKUP.md</span>.
+      </p>
+    </div>
+  </section>
 </div>
 
-<p class="content">
-  Server configuration. Editable fields below take effect on the next apply.
-  Structural values (VPN subnet, gateway IP, listen port, interface) are set at
-  provisioning time in <code>naaf.conf</code> and shown read-only — changing them
-  re-binds the listeners or invalidates every issued client config, so they need a
-  re-provision rather than an edit here.
-</p>
-
-<h2 class="title is-5">Endpoint &amp; DNS</h2>
-<form method="post" action="/settings">
-  <%= csrf_tag("/settings") %>
-
-  <div class="field">
-    <label class="label">Endpoint host <span class="has-text-grey">(FQDN clients dial; blank = use the raw IP below)</span></label>
-    <div class="control">
-      <input class="input" type="text" name="endpoint_host" value="<%= @settings[:endpoint_host] %>" placeholder="sg.example.com">
-    </div>
-    <p class="help">When set, client configs use <code>&lt;host&gt;:<%= @settings[:listen_port] %></code> — move the box by repointing DNS, no config reissue.</p>
-  </div>
-
-  <div class="field is-grouped is-grouped-multiline">
-    <div class="control">
-      <label class="label">Endpoint IPv4</label>
-      <input class="input" type="text" name="endpoint_v4" value="<%= @settings[:endpoint_v4] %>" placeholder="203.0.113.5" required>
-    </div>
-    <div class="control">
-      <label class="label">Endpoint IPv6 <span class="has-text-grey">(optional)</span></label>
-      <input class="input" type="text" name="endpoint_v6" value="<%= @settings[:endpoint_v6] %>" placeholder="2001:db8::5">
-    </div>
-    <div class="control">
-      <label class="label">MTU</label>
-      <input class="input" type="number" name="mtu" value="<%= @settings[:mtu] %>" min="1280" max="1500" required>
-    </div>
-  </div>
-
-  <div class="field is-grouped is-grouped-multiline">
-    <div class="control">
-      <label class="label">DNS upstream</label>
-      <input class="input" type="text" name="dns_upstream" value="<%= @settings[:dns_upstream] %>" placeholder="1.1.1.1" required>
-    </div>
-    <div class="control">
-      <label class="label">Internal DNS domain</label>
-      <input class="input" type="text" name="dns_domain" value="<%= @settings[:dns_domain] %>" placeholder="vpn" required>
-    </div>
-    <div class="control">
-      <label class="label">WAN interface</label>
-      <input class="input" type="text" name="wan_interface" value="<%= @settings[:wan_interface] %>" placeholder="eth0" required>
-    </div>
-  </div>
-
-  <div class="field">
-    <div class="control">
-      <button class="button is-primary" type="submit">Save &amp; apply</button>
-    </div>
-  </div>
-</form>
-
-<hr>
-
-<h2 class="title is-5">Read-only</h2>
-<table class="table is-fullwidth">
-  <tbody>
-    <tr><th>VPN subnet</th><td><code><%= @settings[:wg_subnet] %></code></td></tr>
-    <tr><th>Gateway IP</th><td><code><%= @settings[:server_ip] %></code></td></tr>
-    <tr>
-      <th>SOCKS5 proxy</th>
-      <td>
-        <% if @proxy %>
-          <code><%= h(@proxy) %></code>
+<section class="nf-box nf-box--plain" id="apply-state">
+  <h2 class="nf-box__title">apply state</h2>
+  <div class="nf-box__body naaf-stack">
+    <dl class="nf-stats">
+      <dt>Reconcile</dt>
+      <dd>
+        <% if @app[:reconcile_failing] %>
+          <span class="nf-label nf-label--down">FAILING</span>
+          <%# Deliberately no detail: the helper's message can carry key
+              material. `journalctl -u naaf` has the whole thing. %>
+          <span class="nf-small">see <span class="nf-mono nf-mono--ink">journalctl -u naaf</span></span>
         <% else %>
-          <span class="has-text-grey">disabled</span>
+          <%= fmt.ago(@app[:reconcile_at]) %>
         <% end %>
-      </td>
-    </tr>
-    <tr><th>Listen port</th><td><code><%= @settings[:listen_port] %></code></td></tr>
-    <tr><th>WireGuard interface</th><td><code><%= @settings[:wg_interface] %></code></td></tr>
-    <tr><th>Server public key</th><td><code><%= @settings[:server_pubkey] %></code></td></tr>
-    <tr>
-      <th>Last backup</th>
-      <td>
-        <% if @last_backup %>
-          <code><%= @last_backup[:name] %></code>
-          <span class="has-text-grey">(<%= @last_backup[:bytes] / 1024 %> KB)</span>
-        <% elsif @backups_enabled %>
-          <span class="has-text-grey">none yet</span>
-        <% else %>
-          <span class="has-text-grey">disabled</span>
-        <% end %>
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-<p class="content is-size-7 has-text-grey">
-  Snapshots live in <code><%= @backup_dir %></code> on the server and contain the
-  server private key — they are mode 0600 and are deliberately not downloadable
-  from here. Copy one with <code>scp</code>. See <code>docs/BACKUP.md</code>.
-</p>
-
-<hr>
-
-<h2 class="title is-5">Change admin password</h2>
-<form method="post" action="/settings/password">
-  <%= csrf_tag("/settings/password") %>
-  <div class="field is-grouped">
-    <div class="control">
-      <input class="input" type="password" name="password" placeholder="new password (min 8 chars)" required>
-    </div>
-    <div class="control">
-      <button class="button is-warning" type="submit">Update password</button>
-    </div>
+      </dd>
+      <dt>Last apply</dt><dd><%= fmt.ago(@app[:apply_at]) %></dd>
+      <dt>Drift</dt><dd><%= @app[:drift].to_i.zero? ? "none" : "#{@app[:drift]} peers differ from the database" %></dd>
+    </dl>
+    <form method="post" action="/apply">
+      <%= csrf_tag("/apply") %>
+      <input type="hidden" name="return_to" value="/settings">
+      <button class="nf-btn" type="submit">Re-apply state now</button>
+    </form>
   </div>
-</form>
+</section>
+
+<section class="nf-box nf-box--plain" id="password">
+  <h2 class="nf-box__title">admin password</h2>
+  <div class="nf-box__body">
+    <form method="post" action="/settings/password" class="naaf-form">
+      <%= csrf_tag("/settings/password") %>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">New password (at least 8 characters)</span>
+          <input class="nf-input" type="password" name="password" required>
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Change password</button></div>
+      </div>
+    </form>
+  </div>
+</section>

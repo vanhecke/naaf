@@ -1,0 +1,8 @@
+<label class="nf-field">
+  <span class="nf-field__label">Client</span>
+  <span class="nf-select"><select name="client_id" required>
+    <% clients.each do |c| %>
+      <option value="<%= c[:id] %>"><%= h(c[:name]) %> (<%= h(c[:wg_ip]) %>)</option>
+    <% end %>
+  </select></span>
+</label>
