@@ -1,63 +1,60 @@
-<div class="box naaf-tile <%= s.udp[:in_errors].to_i.positive? ? "naaf-warn" : "" %>">
-  <h2 class="title is-6">Interfaces</h2>
-
-  <% if s.interfaces.empty? %>
-    <p class="has-text-grey is-size-7">
-      No interface counters — <code>/proc/net/dev</code> is not readable here.
-    </p>
-  <% else %>
-    <div class="naaf-scroll">
-      <table class="table is-fullwidth is-narrow is-size-7">
-        <thead>
-          <tr>
-            <th>Interface</th><th class="has-text-right">In</th><th class="has-text-right">Out</th>
-            <th class="has-text-right">In pkt/s</th><th class="has-text-right" title="since boot">Errors</th>
-            <th class="has-text-right">Dropped</th><th title="inbound throughput, recent">Recent</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% s.interfaces.each do |i| %>
+<section class="nf-box nf-box--plain <%= s.udp[:in_errors].to_i.positive? ? "naaf-warn" : "" %>">
+  <h2 class="nf-box__title">interfaces</h2>
+  <div class="nf-box__body naaf-stack">
+    <% if s.interfaces.empty? %>
+      <p class="naaf-empty">
+        No interface counters: <span class="nf-mono nf-mono--ink">/proc/net/dev</span> is not readable here.
+      </p>
+    <% else %>
+      <div class="nf-tablewrap">
+        <table class="nf-table">
+          <thead>
             <tr>
-              <td>
-                <code><%= h(i[:name]) %></code>
-                <% if i[:role] %>
-                  <span class="tag naaf-chip ml-1"><%= {wan: "wan", wg: "tunnel", exit: "exit"}[i[:role]] %></span>
-                <% end %>
-              </td>
-              <td class="has-text-right naaf-num"><%= fmt.bps(i[:rx_bps]) %></td>
-              <td class="has-text-right naaf-num"><%= fmt.bps(i[:tx_bps]) %></td>
-              <td class="has-text-right naaf-num"><%= fmt.per_sec(i[:rx_pps], unit: "") %></td>
-              <td class="has-text-right naaf-num has-text-grey" title="since boot">
-                <%= fmt.count(i[:rx_errs].to_i + i[:tx_errs].to_i) %>
-              </td>
-              <td class="has-text-right naaf-num has-text-grey">
-                <%= fmt.count(i[:rx_drop].to_i + i[:tx_drop].to_i) %>
-              </td>
-              <td style="width: 7rem">
-                <%= svg.sparkline(i[:rx_series], height: 20, label: "#{i[:name]} inbound") %>
-              </td>
+              <th>Interface</th><th class="nf-num">In</th><th class="nf-num">Out</th>
+              <th class="nf-num">In pkt/s</th><th class="nf-num" title="since boot">Errors</th>
+              <th class="nf-num">Dropped</th><th title="inbound throughput, recent">Recent</th>
             </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
+          </thead>
+          <tbody>
+            <% s.interfaces.each do |i| %>
+              <tr>
+                <td>
+                  <span class="nf-mono nf-mono--ink"><%= h(i[:name]) %></span>
+                  <% if i[:role] %>
+                    <span class="naaf-chip"><%= {wan: "wan", wg: "tunnel", exit: "exit"}[i[:role]] %></span>
+                  <% end %>
+                </td>
+                <td class="nf-num"><%= fmt.bps(i[:rx_bps]) %></td>
+                <td class="nf-num"><%= fmt.bps(i[:tx_bps]) %></td>
+                <td class="nf-num"><%= fmt.per_sec(i[:rx_pps], unit: "") %></td>
+                <td class="nf-num nf-small" title="since boot"><%= fmt.count(i[:rx_errs].to_i + i[:tx_errs].to_i) %></td>
+                <td class="nf-num nf-small"><%= fmt.count(i[:rx_drop].to_i + i[:tx_drop].to_i) %></td>
+                <td class="naaf-sparkcell">
+                  <%= svg.sparkline(i[:rx_series], height: 20, label: "#{i[:name]} inbound") %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
 
-  <p class="heading has-text-grey mt-3">UDP sockets (IPv4, host-wide)</p>
-  <div class="tags">
-    <span class="tag naaf-chip">
-      delivered <span class="naaf-num ml-1"><%= fmt.per_sec(s.udp[:in_dps]) %></span>
-    </span>
-    <%# Rate, not the since-boot total: on a public IP the total is nonzero
-        within minutes and a permanently yellow tag teaches people to ignore it. %>
-    <span class="tag <%= s.udp[:no_ports_ps].to_f.positive? ? "is-warning" : "naaf-chip" %>">
-      no port <span class="naaf-num ml-1"><%= fmt.per_sec(s.udp[:no_ports_ps]) %></span>
-    </span>
-    <span class="tag <%= s.udp[:in_errors].to_i.positive? ? "is-danger" : "naaf-chip" %>">
-      errors <span class="naaf-num ml-1"><%= fmt.count(s.udp[:in_errors]) %></span>
-    </span>
-    <span class="tag naaf-chip">
-      buffer overruns <span class="naaf-num ml-1"><%= fmt.count(s.udp[:rcvbuf_errors]) %></span>
-    </span>
+    <p class="naaf-tile__label">UDP sockets (IPv4, host-wide)</p>
+    <div class="naaf-chips">
+      <span class="naaf-chip">delivered <span class="naaf-num"><%= fmt.per_sec(s.udp[:in_dps]) %></span></span>
+      <%# Rate, not the since-boot total: on a public IP the total is nonzero
+          within minutes and a permanently yellow tag teaches people to ignore it. %>
+      <% if s.udp[:no_ports_ps].to_f.positive? %>
+        <span class="nf-label nf-label--warn">NO PORT <%= fmt.per_sec(s.udp[:no_ports_ps]) %></span>
+      <% else %>
+        <span class="naaf-chip">no port <span class="naaf-num"><%= fmt.per_sec(s.udp[:no_ports_ps]) %></span></span>
+      <% end %>
+      <% if s.udp[:in_errors].to_i.positive? %>
+        <span class="nf-label nf-label--down">ERRORS <%= fmt.count(s.udp[:in_errors]) %></span>
+      <% else %>
+        <span class="naaf-chip">errors <span class="naaf-num"><%= fmt.count(s.udp[:in_errors]) %></span></span>
+      <% end %>
+      <span class="naaf-chip">buffer overruns <span class="naaf-num"><%= fmt.count(s.udp[:rcvbuf_errors]) %></span></span>
+    </div>
   </div>
-</div>
+</section>

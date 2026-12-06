@@ -99,7 +99,7 @@ describe Naaf::Flow do
       blocked = run("10.8.0.3", "10.8.0.2", "tcp", 22)
       step = stage(blocked, "Forward chain")
       expect(step.rule).to be == %(iifname "wg0" oifname "wg0" counter drop)
-      expect(step.fix).to be == "/exposed-ports"
+      expect(step.fix).to be == "/access"
 
       allowed = stage(run("10.8.0.3", "10.8.0.2", "tcp", 8050), "Forward chain")
       expect(allowed.rule).to be(:include?, "ip daddr . tcp dport @vpn_tcp_allow accept")

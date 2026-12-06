@@ -3,9 +3,9 @@
 Practical knowledge for running Naaf on a real Debian 13 host. Pairs with
 `deploy/DEPLOY.md` (the deploy runbook) and `AGENTS.md` (conventions/boundaries).
 
-**From the UI, start at Troubleshoot.** `/troubleshoot` runs the first three
+**From the UI, start at Tools.** `/tools` runs the first three
 steps of the playbooks below — `ping`, `traceroute`, `curl` — from the box
-itself, and its flow tester answers *should this work* from the database,
+itself, and its path checker answers *should this work* from the database,
 naming the exact rule that decided it. It reads configuration, not the kernel,
 so when the two disagree the shell sessions below are what settle it.
 
@@ -495,7 +495,7 @@ Three things that look like DNS and are not:
 Full-tunnel clients (and split clients with a global `/0` extra route) leave
 through `wg-exit` instead of WAN masquerade. A down peer **blackholes** that
 traffic on purpose — a silent leak of the VPS IP would be worse. Disable the
-exit on `/exit` to restore WAN masquerade.
+exit on `/routing#exit` to restore WAN masquerade.
 
 This is not a site. Do not install `/0` as a proto-158 dest, a `site_networks`
 row, or an element of `site_nets`.
@@ -511,7 +511,7 @@ predates this feature (an older helper silently ignores the `exit` field and
 client internet stays on WAN). Peer present, no handshake → this box cannot
 reach the remote (WAN firewall, DNS for `engage.cloudflareclient.com`, or a
 stale WARP registration). Hub-originated traffic — SSH, the WARP handshake
-itself, Troubleshoot ping/curl — still uses the VPS WAN; that is intended.
+itself, Tools ping/curl — still uses the VPS WAN; that is intended.
 
 **2. Are the policy rules and table 159 installed?**
 ```bash
@@ -583,7 +583,7 @@ systemctl is-active naaf-proxy
 
 Destinations see the VPS WAN IP unless an internet exit is up, in which case
 `ip -4 rule show` has `uidrange` prefs 15870/15875/15880 and the curl shows
-the WARP address. Troubleshoot curl from the hub itself still shows the VPS
+the WARP address. Tools curl from the hub itself still shows the VPS
 IP — that is intended. TCP only; there is no UDP ASSOCIATE.
 
 `NAAF_PROXY_ENABLED=0` plus `./deploy.sh --step 66-socks` removes the unit.

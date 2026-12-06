@@ -106,16 +106,116 @@ module Naaf
     # the kernel via the reconciler, then redirect. A validation or uniqueness
     # failure short-circuits to a flash error with no apply — the DB write either
     # succeeded whole or never happened.
+    #
+    # `path` is where both outcomes land. A form on a detail page names that
+    # page in `return_to` (see #back), and a block may set @redirect_to for a
+    # success that has somewhere better to go, such as the row it just created.
     def submit(path)
+      @redirect_to = nil
       yield
       reconciler.apply!
-      request.redirect(path)
+      request.redirect(@redirect_to || path)
     rescue ValidationError => e
       flash["error"] = e.message
       request.redirect(path)
     rescue Sequel::UniqueConstraintViolation
       flash["error"] = "That entry already exists."
       request.redirect(path)
+    end
+
+    # The menu, in order: label and the page it opens. A detail page lights its
+    # parent (@nav = "clients" on /clients/5).
+    NAV = [
+      ["status", "/"],
+      ["clients", "/clients"],
+      ["sites", "/sites"],
+      ["access", "/access"],
+      ["routing", "/routing"],
+      ["dns", "/dns"],
+      ["tools", "/tools"],
+      ["settings", "/settings"]
+    ].freeze
+
+    # Where a form goes back to. The same forms are posted from a list page and
+    # from a client's or site's own page, so they carry a hidden return_to; it
+    # is honoured only when it is one of this app's own page paths, never a
+    # scheme, a host, or a protocol-relative `//`, so it cannot become an open
+    # redirect.
+    RETURN_TO = %r{\A/(?:[a-z-]+(?:/\d+)?)?\z}
+    def back(default)
+      raw = request.params["return_to"].to_s
+      RETURN_TO.match?(raw) ? raw : default
+    end
+
+    # The tools page, also what the flow tester and the diagnostics answer with
+    # when the request is a plain form post rather than htmx.
+    def tools_page
+      @nav = "tools"
+      @title = "tools"
+      @settings = hub_settings
+      @clients = Naaf.db[:clients].order(:name).all
+      @quick = [["Check a path", "#check"], ["Ping, traceroute, curl", "#reach"], ["Access rules", "/access"]]
+      view("tools")
+    end
+
+    # One settings read per request, shared by the shell and the page.
+    def hub_settings
+      @hub_settings ||= Naaf.settings
+    end
+
+    # What the banner and the sidebar's hub box show on every page.
+    def shell_hub
+      s = hub_settings
+      snap = snapshot
+      host = presence(s[:endpoint_host]) || s[:endpoint_v4].to_s
+      {
+        endpoint_host: host,
+        endpoint: "#{host}:#{s[:listen_port]}",
+        subnet: s[:wg_subnet], server_ip: s[:server_ip],
+        online: snap.wg[:online], enabled: snap.wg[:enabled],
+        sites_total: snap.wg[:sites_total], sites_enabled: snap.wg[:sites_enabled],
+        sites_online: snap.wg[:sites_online],
+        failing: snap.app[:reconcile_failing], apply_at: snap.app[:apply_at],
+        drift: snap.app[:drift]
+      }
+    end
+
+    # A peer row's status word and label tone, from the handshake poll! wrote.
+    # The same three-minute window the dashboard's collector uses.
+    def peer_state(row, installed: true)
+      return ["DISABLED", "off"] unless row[:enabled]
+      return ["NO NETWORKS", "warn"] unless installed
+      at = row[:last_handshake_at]
+      return ["NEVER", "off"] unless at
+      if Time.now - at.to_time <= Metrics::Collector::ONLINE_WITHIN
+        ["ONLINE", "ok"]
+      else
+        ["IDLE", "warn"]
+      end
+    end
+
+    def port_span(row)
+      last = row[:port_end] || row[:port]
+      (last == row[:port]) ? row[:port].to_s : "#{row[:port]}-#{last}"
+    end
+
+    # Admin-owned and site-owned forwarders with the owning site's name, for
+    # the DNS page.
+    def dns_forwarder_rows
+      Naaf.db[:dns_forwarders]
+        .left_join(:sites, id: :site_id)
+        .select(
+          Sequel[:dns_forwarders][:id],
+          Sequel[:dns_forwarders][:suffix],
+          Sequel[:dns_forwarders][:server],
+          Sequel[:dns_forwarders][:port],
+          Sequel[:dns_forwarders][:notes],
+          Sequel[:dns_forwarders][:site_id],
+          Sequel[:sites][:name].as(:site_name),
+          Sequel[:sites][:enabled].as(:site_enabled)
+        )
+        .order(Sequel[:dns_forwarders][:suffix])
+        .all
     end
 
     def param_client_id(raw)
@@ -843,7 +943,10 @@ module Naaf
       check_csrf! unless r.get?
 
       r.root do
+        @nav = "status"
+        @title = "status"
         @snapshot = snapshot
+        @quick = [["Add client", "/clients#add-client"], ["Check a path", "/access#check"], ["Open tools", "/tools"]]
         view("dashboard")
       end
 
@@ -914,18 +1017,19 @@ module Naaf
         # argument it matches ANY get and would swallow /clients/5/config/split
         # and /clients/5/qr/split before they ever reached their handlers.
         r.get true do
+          @nav = "clients"
+          @title = "clients"
           @clients = Naaf.db[:clients].order(:wg_ip).all
-          @settings = Naaf.settings
-          # Methods, not constants: Config[] re-reads ENV on every call, so a
-          # `--step 65-wstunnel` that writes /etc/naaf/wstunnel.env and restarts
-          # naaf is picked up without a code change.
-          @flavors = ConfigBuilder.available_flavors
+          @settings = hub_settings
+          @exposed_count = Naaf.db[:exposed_ports].group_and_count(:client_id).as_hash(:client_id, :count)
+          @forward_count = Naaf.db[:port_forwards].group_and_count(:client_id).as_hash(:client_id, :count)
           # Enabled is the operator's intent; ready is whether 65-wstunnel has
-          # actually run. In the gap the ws buttons are offered but every config
-          # they would produce dials a path the server rejects, so the page says
-          # so rather than leaving the admin to discover it on a client.
+          # actually run. In the gap the ws downloads are offered but every
+          # config they would produce dials a path the server rejects, so the
+          # page says so rather than leaving the admin to discover it on a client.
           @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
-          @proxy = ConfigBuilder.proxy_listen(@settings[:server_ip])
+          @quick = [["Add client", "#add-client"]] +
+            @clients.first(5).map { |c| [c[:name], "/clients/#{c[:id]}"] }
           view("clients")
         end
 
@@ -949,7 +1053,8 @@ module Naaf
           if supplied.empty?
             session["oneshot_privkey"] = {"id" => id.to_s, "key" => keys[:private_key]}
           end
-          r.redirect "/clients"
+          # Straight to the new client's page: its config box is the next step.
+          r.redirect "/clients/#{id}"
         rescue ValidationError => e
           flash["error"] = e.message
           r.redirect "/clients"
@@ -961,24 +1066,59 @@ module Naaf
         r.on Integer do |id|
           client = Naaf.db[:clients][id: id] || r.halt(404)
 
+          # Everything that belongs to one client, on one page: its config, the
+          # services other clients may reach, its port forwards, its own split
+          # routes, and the path checker started from its address.
+          r.get true do
+            @nav = "clients"
+            @title = client[:name]
+            @client = client
+            @settings = hub_settings
+            @flavors = ConfigBuilder.available_flavors
+            @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
+            @key_waiting = !peek_oneshot_privkey(id).nil?
+            @exposed = Naaf.db[:exposed_ports].where(client_id: id).order(:proto, :port).all
+            @forwards = Naaf.db[:port_forwards].where(client_id: id).order(:public_port).all
+            @routes = Naaf.db[:extra_routes].where(client_id: id).order(:cidr).all
+            # What the split configs route, for the "why these routes" line. The
+            # audit inside allowed_ips may refuse (a route covering the
+            # endpoint); the page still renders and says so.
+            begin
+              @split_routes = ConfigBuilder.new(Naaf.db, client).allowed_ips("split")
+            rescue ArgumentError
+              @split_routes = nil
+            end
+            @peer = snapshot.peers.find { |p| p[:kind] == :client && p[:id] == id }
+            @exit_carrier = exit_carried_by(client)
+            @quick = [
+              ["Download config", "#config"],
+              ["Expose a service", "#services"],
+              ["Forward a port", "#forwards"],
+              ["Check a path", "#check"],
+              ["All clients", "/clients"]
+            ]
+            view("client")
+          end
+
           r.post("delete") do
             if exit_carried_by(client)
               flash["error"] = "#{client[:wg_ip]} carries the internet exit. Repoint or delete the exit first."
-              r.redirect "/clients"
+              r.redirect "/clients/#{id}"
             end
             Naaf.db[:clients].where(id: id).delete
             reconciler.apply!
+            flash["notice"] = "Deleted #{client[:name]}."
             r.redirect "/clients"
           end
 
           r.post("toggle") do
             if client[:enabled] && exit_carried_by(client)&.fetch(:enabled)
               flash["error"] = "#{client[:wg_ip]} carries the internet exit. Disable the exit first."
-              r.redirect "/clients"
+              r.redirect back("/clients/#{id}")
             end
             Naaf.db[:clients].where(id: id).update(enabled: !client[:enabled])
             reconciler.apply!
-            r.redirect "/clients"
+            r.redirect back("/clients/#{id}")
           end
 
           r.get "config", String do |flavor|
@@ -1017,18 +1157,33 @@ module Naaf
         end
       end
 
+      # Who can reach what: services one client offers the others, ports the
+      # internet reaches through the hub, and the path checker that answers for
+      # both.
+      r.get "access" do
+        @nav = "access"
+        @title = "access"
+        @settings = hub_settings
+        @clients = Naaf.db[:clients].order(:name).all
+        by_id = @clients.to_h { |c| [c[:id], c] }
+        @exposed = Naaf.db[:exposed_ports].order(:proto, :port).all
+        @orphans = @exposed.reject { |row| by_id.key?(row[:client_id]) }
+        @exposed -= @orphans
+        @forwards = Naaf.db[:port_forwards].order(:public_port).all
+        @by_id = by_id
+        @quick = [
+          ["Check a path", "#check"],
+          ["Expose a service", "#expose"],
+          ["Forward a port", "#forward"]
+        ]
+        view("access")
+      end
+
       r.on "exposed-ports" do
-        r.get true do
-          @clients = Naaf.db[:clients].order(:name).all
-          rows = Naaf.db[:exposed_ports].order(:proto, :port).all
-          by_client = rows.group_by { |row| row[:client_id] }
-          @groups = @clients.map { |c| {client: c, rows: by_client.delete(c[:id]) || []} }
-          @orphans = by_client.values.flatten
-          view("exposed_ports")
-        end
+        r.get(true) { r.redirect "/access" }
 
         r.post true do
-          submit("/exposed-ports") do
+          submit(back("/access")) do
             client_id = param_client_id(r.params["client_id"])
             proto = param_proto(r.params["proto"])
             first, last = param_port_range(r.params["port"])
@@ -1045,20 +1200,16 @@ module Naaf
 
         r.on Integer do |id|
           r.post "delete" do
-            submit("/exposed-ports") { Naaf.db[:exposed_ports].where(id: id).delete }
+            submit(back("/access")) { Naaf.db[:exposed_ports].where(id: id).delete }
           end
         end
       end
 
       r.on "port-forwards" do
-        r.get true do
-          @clients = Naaf.db[:clients].order(:name).all
-          @rows = Naaf.db[:port_forwards].order(:public_port).all
-          view("port_forwards")
-        end
+        r.get(true) { r.redirect "/access" }
 
         r.post true do
-          submit("/port-forwards") do
+          submit(back("/access")) do
             # proto first and in a local: the public port's reservation check is
             # protocol-aware, so it needs the validated protocol in hand.
             proto = param_proto(r.params["proto"])
@@ -1073,7 +1224,7 @@ module Naaf
 
         r.on Integer do |id|
           r.post "toggle" do
-            submit("/port-forwards") do
+            submit(back("/access")) do
               row = Naaf.db[:port_forwards][id: id] || r.halt(404)
               # Re-check on the way ON, not just at insert: a row predating this
               # check (or written straight into SQLite) reaches the kernel the
@@ -1091,37 +1242,49 @@ module Naaf
           end
 
           r.post "delete" do
-            submit("/port-forwards") { Naaf.db[:port_forwards].where(id: id).delete }
+            submit(back("/access")) { Naaf.db[:port_forwards].where(id: id).delete }
           end
         end
       end
 
-      r.on "dns-records" do
+      r.on "dns" do
         r.get true do
+          @nav = "dns"
+          @title = "dns"
           @rows = Naaf.db[:dns_records].order(:name, :value).all
           @auto_rows = Naaf::Zone.auto_records(Naaf.db)
             .select { |rec| rec[:rtype] == "A" && rec[:source] != :client_bare }
           @shadowed = @rows.select { |r| r[:rtype] == "A" }
             .map { |r| Naaf::Zone.normalize(r[:name]) }.to_set
-          @forwarders = Naaf.db[:dns_forwarders]
-            .left_join(:sites, id: :site_id)
-            .select(
-              Sequel[:dns_forwarders][:id],
-              Sequel[:dns_forwarders][:suffix],
-              Sequel[:dns_forwarders][:server],
-              Sequel[:dns_forwarders][:port],
-              Sequel[:dns_forwarders][:notes],
-              Sequel[:dns_forwarders][:site_id],
-              Sequel[:sites][:name].as(:site_name)
-            )
-            .order(Sequel[:dns_forwarders][:suffix])
-            .all
-          @settings = Naaf.settings
-          view("dns_records")
+          @forwarders = dns_forwarder_rows
+          @clients_by_host = Naaf.db[:clients].select_hash(:hostname, :id)
+          @settings = hub_settings
+          @dns = snapshot.dns
+          @quick = [
+            ["Add a record", "#add-record"],
+            ["Forward a domain", "#forward-domain"],
+            ["Change the upstream", "#zone"]
+          ]
+          view("dns")
         end
 
+        # The zone's own name and its default upstream. Moved here from
+        # settings; the same columns and validators.
+        r.post "zone" do
+          submit("/dns") do
+            Naaf.db[:settings].update(
+              dns_domain: param_name(r.params["dns_domain"]),
+              dns_upstream: param_ipv4(r.params["dns_upstream"])
+            )
+          end
+        end
+      end
+
+      r.on "dns-records" do
+        r.get(true) { r.redirect "/dns" }
+
         r.post true do
-          submit("/dns-records") do
+          submit("/dns") do
             Naaf.db[:dns_records].insert(
               name: param_name(r.params["name"]),
               rtype: "A",
@@ -1134,14 +1297,14 @@ module Naaf
 
         r.on Integer do |id|
           r.post "delete" do
-            submit("/dns-records") { Naaf.db[:dns_records].where(id: id).delete }
+            submit("/dns") { Naaf.db[:dns_records].where(id: id).delete }
           end
         end
       end
 
       r.on "dns-forwarders" do
         r.post true do
-          submit("/dns-records") do
+          submit("/dns") do
             suffix = param_dns_suffix(r.params["suffix"])
             assert_suffix_free!(suffix)
             ip, port = param_dns_server(r.params["server"], r.params["port"])
@@ -1153,17 +1316,21 @@ module Naaf
 
         r.on Integer do |id|
           r.post "delete" do
-            submit("/dns-records") { Naaf.db[:dns_forwarders].where(id: id, site_id: nil).delete }
+            submit("/dns") { Naaf.db[:dns_forwarders].where(id: id, site_id: nil).delete }
           end
         end
       end
 
       r.on "sites" do
         r.get true do
+          @nav = "sites"
+          @title = "sites"
           @sites = Naaf.db[:sites].order(:name).all
           @networks = Naaf.db[:site_networks].order(:cidr).all.group_by { |n| n[:site_id] }
           @forwarders = Naaf.db[:dns_forwarders].order(:suffix).all.group_by { |f| f[:site_id] }
-          @settings = Naaf.settings
+          @settings = hub_settings
+          @quick = [["Add site", "#add-site"]] +
+            @sites.first(5).map { |s| [s[:name], "/sites/#{s[:id]}"] }
           view("sites")
         end
 
@@ -1179,15 +1346,33 @@ module Naaf
               id = Naaf.db[:sites].insert(attrs.merge(created_at: Time.now))
               Naaf.db[:site_networks].insert(site_id: id, cidr: cidr)
               apply_site_dns!(id, r.params)
+              @redirect_to = "/sites/#{id}"
             end
           end
         end
 
         r.on Integer do |id|
           site = Naaf.db[:sites][id: id] || r.halt(404)
+          here = "/sites/#{id}"
+
+          r.get true do
+            @nav = "sites"
+            @title = site[:name]
+            @site = site
+            @settings = hub_settings
+            @networks = Naaf.db[:site_networks].where(site_id: id).order(:cidr).all
+            @forwarders = Naaf.db[:dns_forwarders].where(site_id: id).order(:suffix).all
+            @quick = [
+              ["Add a network", "#networks"],
+              ["Forward a domain", "#site-dns"],
+              ["Edit the connection", "#connection"],
+              ["All sites", "/sites"]
+            ]
+            view("site")
+          end
 
           r.post true do
-            submit("/sites") do
+            submit(here) do
               Naaf.db.transaction do
                 attrs = site_attrs(r.params, except_site_id: id)
                 Naaf.db[:site_networks].where(site_id: id).each do |n|
@@ -1199,16 +1384,32 @@ module Naaf
             end
           end
 
+          # The site page's DNS box on its own: the resolver and the domains to
+          # add, without re-posting the connection fields.
+          r.post "dns" do
+            submit(here) do
+              Naaf.db.transaction do
+                params = r.params.slice("dns_server", "dns_port", "dns_domains")
+                params["dns_server"] ||= ""
+                apply_site_dns!(id, params)
+              end
+            end
+          end
+
           r.post "toggle" do
-            submit("/sites") { Naaf.db[:sites].where(id: id).update(enabled: !site[:enabled]) }
+            submit(back(here)) { Naaf.db[:sites].where(id: id).update(enabled: !site[:enabled]) }
           end
 
           r.post "delete" do
-            submit("/sites") { Naaf.db[:sites].where(id: id).delete }
+            submit(here) do
+              Naaf.db[:sites].where(id: id).delete
+              flash["notice"] = "Deleted #{site[:name]}."
+              @redirect_to = "/sites"
+            end
           end
 
           r.post "networks" do
-            submit("/sites") do
+            submit(here) do
               Naaf.db[:site_networks].insert(
                 site_id: id,
                 cidr: param_site_cidr(r.params["cidr"], endpoint: site[:endpoint])
@@ -1219,7 +1420,7 @@ module Naaf
           r.on "networks" do
             r.on Integer do |nid|
               r.post "delete" do
-                submit("/sites") do
+                submit(here) do
                   assert_network_not_last_resolver_path!(id, nid)
                   Naaf.db[:site_networks].where(id: nid, site_id: id).delete
                 end
@@ -1230,25 +1431,52 @@ module Naaf
           r.on "forwarders" do
             r.on Integer do |fid|
               r.post "delete" do
-                submit("/sites") { Naaf.db[:dns_forwarders].where(id: fid, site_id: id).delete }
+                submit(here) { Naaf.db[:dns_forwarders].where(id: fid, site_id: id).delete }
               end
             end
           end
         end
       end
 
+      # Where traffic goes: what split-tunnel clients send to the hub, and
+      # where full-tunnel clients leave it.
+      r.get "routing" do
+        @nav = "routing"
+        @title = "routing"
+        @settings = hub_settings
+        @clients = Naaf.db[:clients].order(:name).all
+        @rows = Naaf.db[:extra_routes].order(:client_id, :cidr).all
+        @site_routes = Naaf.db[:site_networks]
+          .join(:sites, id: :site_id)
+          .select(
+            Sequel[:site_networks][:cidr],
+            Sequel[:sites][:id],
+            Sequel[:sites][:name],
+            Sequel[:sites][:enabled]
+          )
+          .order(Sequel[:sites][:name], Sequel[:site_networks][:cidr])
+          .all
+        @redundant = @rows.to_h { |row|
+          [row[:id], @site_routes.find { |s| s[:enabled] && IPAM.overlap?(row[:cidr], s[:cidr]) }]
+        }.compact
+        @exit = Naaf.db[:exits].first
+        @exit_if = Config["NAAF_EXIT_INTERFACE"]
+        via = @exit && exit_vpn_host(@exit[:endpoint])
+        @exit_via = via && Naaf.db[:clients].where(wg_ip: via).first
+        @proxy = ConfigBuilder.proxy_listen(@settings[:server_ip])
+        @quick = [
+          ["Add a route", "#add-route"],
+          [@exit ? "Internet exit" : "Set up an internet exit", "#exit"],
+          ["SOCKS5 proxy", "#socks"]
+        ]
+        view("routing")
+      end
+
       r.on "exit" do
-        r.get true do
-          @exit = Naaf.db[:exits].first
-          @exit_if = Config["NAAF_EXIT_INTERFACE"]
-          via = @exit && exit_vpn_host(@exit[:endpoint])
-          @exit_via = via && Naaf.db[:clients].where(wg_ip: via).first
-          @settings = Naaf.settings
-          view("exit")
-        end
+        r.get(true) { r.redirect "/routing#exit" }
 
         r.post "warp" do
-          submit("/exit") do
+          submit("/routing#exit") do
             assert_exit_slot_free!
             keys = reconciler.helper.genkeys
             begin
@@ -1272,7 +1500,7 @@ module Naaf
         end
 
         r.post true do
-          submit("/exit") do
+          submit("/routing#exit") do
             assert_exit_slot_free!
             attrs = exit_attrs(r.params)
             priv = presence(r.params["privkey"])
@@ -1298,13 +1526,13 @@ module Naaf
           row = Naaf.db[:exits][id: id] || r.halt(404)
 
           r.post true do
-            submit("/exit") do
+            submit("/routing#exit") do
               Naaf.db[:exits].where(id: id).update(exit_attrs(r.params, except_exit_id: id))
             end
           end
 
           r.post "toggle" do
-            submit("/exit") do
+            submit("/routing#exit") do
               # Re-check on the way ON: the client carrying the exit may have
               # been disabled while the exit was off. Disabling is always allowed.
               assert_exit_endpoint!(row[:endpoint], row[:mtu]) unless row[:enabled]
@@ -1313,33 +1541,16 @@ module Naaf
           end
 
           r.post "delete" do
-            submit("/exit") { Naaf.db[:exits].where(id: id).delete }
+            submit("/routing#exit") { Naaf.db[:exits].where(id: id).delete }
           end
         end
       end
 
       r.on "extra-routes" do
-        r.get true do
-          @clients = Naaf.db[:clients].order(:name).all
-          @rows = Naaf.db[:extra_routes].order(:client_id).all
-          @site_routes = Naaf.db[:site_networks]
-            .join(:sites, id: :site_id)
-            .select(
-              Sequel[:site_networks][:cidr],
-              Sequel[:sites][:id],
-              Sequel[:sites][:name],
-              Sequel[:sites][:enabled]
-            )
-            .order(Sequel[:sites][:name], Sequel[:site_networks][:cidr])
-            .all
-          @redundant = @rows.to_h { |row|
-            [row[:id], @site_routes.find { |s| s[:enabled] && IPAM.overlap?(row[:cidr], s[:cidr]) }]
-          }.compact
-          view("extra_routes")
-        end
+        r.get(true) { r.redirect "/routing" }
 
         r.post true do
-          submit("/extra-routes") do
+          submit(back("/routing")) do
             Naaf.db[:extra_routes].insert(
               client_id: optional_client(r.params["client_id"]),
               cidr: param_cidr(r.params["cidr"])
@@ -1349,22 +1560,24 @@ module Naaf
 
         r.on Integer do |id|
           r.post "delete" do
-            submit("/extra-routes") { Naaf.db[:extra_routes].where(id: id).delete }
+            submit(back("/routing")) { Naaf.db[:extra_routes].where(id: id).delete }
           end
         end
       end
 
+      r.get "tools" do
+        tools_page
+      end
+
       r.on "troubleshoot" do
-        r.get true do
-          @settings = Naaf.settings
-          view("troubleshoot")
-        end
+        r.get(true) { r.redirect "/tools" }
 
         # GET, not POST: this reads the database and changes nothing, so the
         # result is bookmarkable and no CSRF token is involved. The form carries
         # both `action` and `hx-get`, so it answers with the whole page when
         # JavaScript is off and swaps the fragment in place when it is not —
-        # the same degradation contract the dashboard has with SSE.
+        # the same degradation contract the dashboard has with SSE. The access
+        # page and a client's page post the same form.
         r.get "flow" do
           begin
             @report = Flow.analyze(Naaf.db, **flow_args(r.params))
@@ -1374,8 +1587,7 @@ module Naaf
           if r.env["HTTP_HX_REQUEST"]
             render("troubleshoot/flow", locals: {report: @report, error: @flow_error})
           else
-            @settings = Naaf.settings
-            view("troubleshoot")
+            tools_page
           end
         end
 
@@ -1395,15 +1607,16 @@ module Naaf
             render("troubleshoot/output",
               locals: {tool: tool, result: @diag_result, error: @diag_error})
           else
-            @settings = Naaf.settings
-            view("troubleshoot")
+            tools_page
           end
         end
       end
 
       r.on "settings" do
         r.get true do
-          @settings = Naaf.settings
+          @nav = "settings"
+          @title = "settings"
+          @settings = hub_settings
           # A backup you never observe is a backup you do not have. One Dir.glob
           # over at most NAAF_BACKUP_KEEP entries — no new state, no new route,
           # and deliberately no download link: that would serve server_privkey
@@ -1412,6 +1625,12 @@ module Naaf
           @backup_dir = Config["NAAF_BACKUP_DIR"]
           @last_backup = @backups_enabled ? Backup.new(Naaf.db).latest : nil
           @proxy = ConfigBuilder.proxy_listen(@settings[:server_ip])
+          @app = snapshot.app
+          @quick = [
+            ["Hub endpoint", "#hub"],
+            ["Apply state", "#apply-state"],
+            ["Change password", "#password"]
+          ]
           view("settings")
         end
 
@@ -1430,24 +1649,27 @@ module Naaf
         # Edit only the safe subset. wg_subnet/server_ip/listen_port/keys are NOT
         # writable here: they change boot-time binds or invalidate every client
         # config (AGENTS.md "Ask first"), so they stay read-only in the UI.
+        # The DNS domain and upstream moved to /dns; they are still accepted
+        # here when a form sends them, and left alone when it does not.
         r.post true do
           submit("/settings") do
-            Naaf.db[:settings].update(
+            attrs = {
               endpoint_host: param_host(r.params["endpoint_host"]),
               endpoint_v4: param_ipv4(r.params["endpoint_v4"]),
               endpoint_v6: param_ipv6(r.params["endpoint_v6"]),
-              dns_upstream: param_ipv4(r.params["dns_upstream"]),
-              dns_domain: param_name(r.params["dns_domain"]),
               mtu: param_mtu(r.params["mtu"]),
               wan_interface: param_iface(r.params["wan_interface"])
-            )
+            }
+            attrs[:dns_upstream] = param_ipv4(r.params["dns_upstream"]) if r.params.key?("dns_upstream")
+            attrs[:dns_domain] = param_name(r.params["dns_domain"]) if r.params.key?("dns_domain")
+            Naaf.db[:settings].update(attrs)
           end
         end
       end
 
       r.post "apply" do
         reconciler.apply!
-        r.redirect "/"
+        r.redirect back("/")
       end
     end
   end

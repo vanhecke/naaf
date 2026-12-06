@@ -1,32 +1,31 @@
 <% if error %>
-  <div class="notification is-danger"><%= h(error) %></div>
+  <div class="nf-notice nf-notice--error" role="alert"><span><%= h(error) %></span></div>
 <% elsif result %>
   <% if result.unavailable %>
-    <div class="notification is-warning">
-      <code><%= h(tool) %></code> is not installed on this box — re-run
-      <code>./deploy.sh</code>, which installs it.
-    </div>
+    <div class="nf-notice nf-notice--warn"><span>
+      <span class="nf-mono nf-mono--ink"><%= h(tool) %></span> is not installed on this box. Re-run
+      <span class="nf-mono nf-mono--ink">./deploy.sh</span>, which installs it.
+    </span></div>
   <% else %>
-    <div class="box <%= "naaf-warn" if result.timed_out %>">
-      <div class="level is-mobile is-flex-wrap-wrap mb-2">
-        <div class="level-left">
-          <span class="level-item tag <%= result.timed_out ? "is-warning" : (result.status&.success? ? "is-success" : "is-danger") %>">
+    <section class="nf-box nf-box--plain <%= "naaf-warn" if result.timed_out %>">
+      <h3 class="nf-box__title"><%= h(tool) %> output</h3>
+      <div class="nf-box__body naaf-stack">
+        <p>
+          <span class="nf-label nf-label--<%= result.timed_out ? "warn" : (result.status&.success? ? "ok" : "down") %>">
             <% if result.timed_out %>
-              stopped after <%= result.seconds.round %>s
+              STOPPED AFTER <%= result.seconds.round %>S
             <% else %>
-              exit <%= result.status&.exitstatus %>
+              EXIT <%= result.status&.exitstatus %>
             <% end %>
           </span>
-          <code class="level-item is-size-7"><%= h(result.argv.join(" ")) %></code>
-        </div>
-        <div class="level-right">
-          <span class="level-item is-size-7 has-text-grey"><%= result.seconds.round(1) %>s</span>
-        </div>
+          <span class="nf-mono nf-mono--ink"><%= h(result.argv.join(" ")) %></span>
+          <span class="nf-small"><%= result.seconds.round(1) %>s</span>
+        </p>
+        <%# Remote text on its way to a browser: scrubbed to UTF-8 and capped in
+            Diagnostics, escaped here. There is no download route on purpose --
+            copy-paste out of this block is the supported path. %>
+        <pre class="naaf-log"><%= h(result.output.empty? ? "(no output)" : result.output) %></pre>
       </div>
-      <%# Remote text on its way to a browser: scrubbed to UTF-8 and capped in
-          Diagnostics, escaped here. There is no download route on purpose --
-          copy-paste out of this block is the supported path. %>
-      <pre class="naaf-log is-size-7"><%= h(result.output.empty? ? "(no output)" : result.output) %></pre>
-    </div>
+    </section>
   <% end %>
 <% end %>

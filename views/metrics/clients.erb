@@ -1,73 +1,73 @@
-<div class="box mb-4">
-  <div class="level is-mobile mb-2">
-    <div class="level-left"><h2 class="title is-6 level-item mb-0">Peers</h2></div>
-    <div class="level-right">
-      <a class="level-item is-size-7" href="/clients">clients →</a>
-      <a class="level-item is-size-7" href="/sites">sites →</a>
-    </div>
-  </div>
-
-  <% if s.peers.empty? %>
-    <p class="has-text-grey">No peers yet. Add a <a href="/clients">client</a> or a <a href="/sites">site</a>.</p>
-  <% else %>
-    <div class="naaf-scroll">
-      <%# This table is also the table view for the per-peer sparklines beside
-          it — every value in a chart is readable as a number here. %>
-      <table class="table is-fullwidth is-narrow is-hoverable">
-        <thead>
-          <tr>
-            <th>Name</th><th>Type</th><th>VPN IP</th><th>Status</th><th>Last handshake</th>
-            <th>Endpoint</th>
-            <th class="has-text-right" title="traffic from the peer to this server">In</th>
-            <th class="has-text-right" title="traffic from this server to the peer">Out</th>
-            <th class="has-text-right" title="total both ways since wg0 came up">Total</th>
-            <th title="inbound throughput over the last few minutes">Recent</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% s.peers.each do |p| %>
+<section class="nf-box nf-box--plain">
+  <h2 class="nf-box__title">peers</h2>
+  <div class="nf-box__body">
+    <% if s.peers.empty? %>
+      <p class="naaf-empty">No peers yet. Add a <a href="/clients#add-client">client</a> or a <a href="/sites#add-site">site</a>.</p>
+    <% else %>
+      <div class="nf-tablewrap">
+        <%# This table is also the table view for the per-peer sparklines beside
+            it — every value in a chart is readable as a number here. %>
+        <table class="nf-table">
+          <thead>
             <tr>
-              <td><%= h(p[:name]) %></td>
-              <td><span class="tag is-light"><%= (p[:kind] == :site) ? "site" : "client" %></span></td>
-              <td>
-                <% if p[:kind] == :site %>
-                  <code class="naaf-num"><%= h(fmt.dash(p[:wg_ip])) %></code>
-                  <% Array(p[:cidrs]).each do |cidr| %>
-                    <code class="naaf-num"><%= h(cidr) %></code>
-                  <% end %>
-                <% else %>
-                  <code class="naaf-num"><%= h(p[:wg_ip]) %></code>
-                <% end %>
-              </td>
-              <td>
-                <%# Disabled first: a site the admin switched off AND left
-                    without networks would otherwise report the renderer's
-                    reason and hide their own action. %>
-                <% if !p[:enabled] %>
-                  <span class="tag naaf-chip">disabled</span>
-                <% elsif p[:kind] == :site && Array(p[:cidrs]).empty? %>
-                  <span class="tag is-warning">not installed — no networks</span>
-                <% elsif p[:online] %>
-                  <span class="tag naaf-chip has-text-success-on-scheme">online</span>
-                <% else %>
-                  <span class="tag is-warning">idle</span>
-                <% end %>
-              </td>
-              <td class="naaf-num"><%= fmt.ago(p[:last_handshake_at]) %></td>
-              <td><code class="naaf-num"><%= h(fmt.dash(p[:endpoint])) %></code></td>
-              <td class="has-text-right naaf-num"><%= fmt.bps(p[:rx_bps]) %></td>
-              <td class="has-text-right naaf-num"><%= fmt.bps(p[:tx_bps]) %></td>
-              <td class="has-text-right naaf-num has-text-grey">
-                <%= fmt.bytes(p[:rx_bytes].to_i + p[:tx_bytes].to_i) %>
-              </td>
-              <td style="width: 8rem">
-                <%= svg.sparkline(p[:rx_series], height: 22,
-                                  label: "#{p[:name]} inbound throughput") %>
-              </td>
+              <th>Peer</th><th>Kind</th><th>VPN IP</th><th>Status</th><th class="nf-num">Handshake</th>
+              <th>Endpoint</th>
+              <th class="nf-num" title="traffic from the peer to this server">In</th>
+              <th class="nf-num" title="traffic from this server to the peer">Out</th>
+              <th class="nf-num" title="total both ways since wg0 came up">Total</th>
+              <th title="inbound throughput over the last few minutes">Recent</th>
             </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
-</div>
+          </thead>
+          <tbody>
+            <% s.peers.each do |p| %>
+              <% site = p[:kind] == :site %>
+              <tr>
+                <td>
+                  <% if p[:id] %>
+                    <a href="/<%= site ? "sites" : "clients" %>/<%= p[:id] %>"><%= h(p[:name]) %></a>
+                  <% else %>
+                    <%= h(p[:name]) %>
+                  <% end %>
+                </td>
+                <td class="nf-small"><%= site ? "site" : "client" %></td>
+                <td class="nf-mono nf-mono--ink">
+                  <% if site %>
+                    <%= h(fmt.dash(p[:wg_ip])) %>
+                    <% Array(p[:cidrs]).each do |cidr| %>
+                      <br><%= h(cidr) %>
+                    <% end %>
+                  <% else %>
+                    <%= h(p[:wg_ip]) %>
+                  <% end %>
+                </td>
+                <td>
+                  <%# Disabled first: a site the admin switched off AND left
+                      without networks would otherwise report the renderer's
+                      reason and hide their own action. %>
+                  <% if !p[:enabled] %>
+                    <span class="nf-label nf-label--off">DISABLED</span>
+                  <% elsif site && Array(p[:cidrs]).empty? %>
+                    <span class="nf-label nf-label--warn">NOT INSTALLED: NO NETWORKS</span>
+                  <% elsif p[:online] %>
+                    <span class="nf-label nf-label--ok">ONLINE</span>
+                  <% else %>
+                    <span class="nf-label nf-label--warn">IDLE</span>
+                  <% end %>
+                </td>
+                <td class="nf-num nf-small"><%= fmt.ago(p[:last_handshake_at]) %></td>
+                <td class="nf-mono"><%= h(fmt.dash(p[:endpoint])) %></td>
+                <td class="nf-num"><%= fmt.bps(p[:rx_bps]) %></td>
+                <td class="nf-num"><%= fmt.bps(p[:tx_bps]) %></td>
+                <td class="nf-num nf-small"><%= fmt.bytes(p[:rx_bytes].to_i + p[:tx_bytes].to_i) %></td>
+                <td class="naaf-sparkcell">
+                  <%= svg.sparkline(p[:rx_series], height: 22,
+                                    label: "#{p[:name]} inbound throughput") %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</section>

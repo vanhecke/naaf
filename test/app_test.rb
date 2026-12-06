@@ -161,11 +161,28 @@ describe "Naaf::App integration" do
     Naaf.db[:clients].where(name: name).get(:id)
   end
 
+  # The page a form now lives on. The resource POST paths kept their names when
+  # the pages were regrouped, so a test names the resource and this finds the
+  # page: a row's own page for a client or site, the grouped page otherwise.
+  # The forms moved pages when the UI was restructured; map the old list
+  # path a test names to the page that now carries the form.
+  def form_page(list_path, action)
+    if (id = action[%r{\A/(?:sites|clients)/(\d+)}, 1])
+      "#{list_path}/#{id}"
+    else
+      {
+        "/exposed-ports" => "/access", "/port-forwards" => "/access",
+        "/extra-routes" => "/routing", "/exit" => "/routing",
+        "/dns-records" => "/dns", "/troubleshoot" => "/tools"
+      }.fetch(list_path, list_path)
+    end
+  end
+
   # Fetch the form on `list_path`, lift the token bound to `action`, then post to
   # `action`. For an add form list_path == action; for a row action (delete /
   # toggle) the token still lives on the list page.
   def post_form(list_path, action, params)
-    body = get(list_path).body
+    body = get(form_page(list_path, action)).body
     post(action, params.merge("_csrf" => csrf_for(body, action)))
   end
 
@@ -174,7 +191,7 @@ describe "Naaf::App integration" do
   # Lifting the token while the row exists is the only way to reach the id
   # guards at all, since check_csrf! runs before any route body.
   def post_stale(list_path, action, table, id, params = {})
-    body = get(list_path).body
+    body = get(form_page(list_path, action)).body
     token = csrf_for(body, action)
     Naaf.db[table].where(id: id).delete
     post(action, params.merge("_csrf" => token))
@@ -213,9 +230,9 @@ describe "Naaf::App integration" do
     login!
     res = get("/")
     expect(res.status).to be == 200
-    expect(res.body).to be(:include?, "Dashboard")
-    expect(res.body).to be(:include?, "Packet pipeline")
-    expect(res.body).to be(:include?, "Peers")
+    expect(res.body).to be(:include?, "status")
+    expect(res.body).to be(:include?, "packet path")
+    expect(res.body).to be(:include?, "peers")
   end
 
   # The add form lives on /clients and nowhere else. If it ever appeared here
@@ -415,9 +432,9 @@ describe "Naaf::App integration" do
     # swapped, which is the mistake that puts "online" beside a disabled peer.
     def chips_by_name(body)
       body.scan(%r{<tr>(.*?)</tr>}m).flatten.filter_map { |row|
-        name = row[%r{<td>([^<]*)</td>}, 1]
-        chip = row[%r{<span class="tag(?: naaf-chip[^"]*| is-warning)">([a-z]+)</span>}, 1]
-        name && chip && [name.strip, chip]
+        name = row[%r{<td>\s*(?:<a [^>]*>)?([^<]+)}m, 1]
+        chip = row[%r{<span class="nf-label nf-label--\w+">([A-Z]+)}, 1]
+        name && chip && [name.strip, chip.downcase]
       }.to_h
     end
 
@@ -432,11 +449,11 @@ describe "Naaf::App integration" do
              sites_online: 2, rx_bps: 4096.0, tx_bps: 1024.0, interval: 30.0}
       )
       health = get("/metrics/health").body
-      expect(health).to be(:include?, "clients up")
-      expect(health).to be(:include?, "sites up")
-      expect(health).not.to be(:include?, "peers up")
-      expect(health).to be(:include?, %(<strong class="mr-1">1/2</strong> clients up))
-      expect(health).to be(:include?, %(<strong class="mr-1">2/3</strong> sites up))
+      expect(health).to be(:include?, "CLIENTS UP")
+      expect(health).to be(:include?, "SITES UP")
+      expect(health).not.to be(:include?, "PEERS UP")
+      expect(health).to be(:include?, ">1/2 CLIENTS UP<")
+      expect(health).to be(:include?, ">2/3 SITES UP<")
 
       kpis = get("/metrics/kpis").body
       expect(kpis).to be(:include?, "1 of 2 clients up")
@@ -447,7 +464,7 @@ describe "Naaf::App integration" do
     it "hides the sites chip entirely when there are none" do
       login!
       Naaf::App.metrics = StubMetrics.new(wg: {total: 1, enabled: 1, online: 1})
-      expect(get("/metrics/health").body).not.to be(:include?, "sites up")
+      expect(get("/metrics/health").body).not.to be(:include?, "SITES UP")
       expect(get("/metrics/kpis").body).not.to be(:include?, "sites up")
     end
 
@@ -521,7 +538,7 @@ describe "Naaf::App integration" do
 
       # Anchored to the total cell: a bare "1 MB" would also match the In or Out
       # column if a later fixture gave this peer a rate.
-      expect(body).to be(:match?, %r{has-text-grey">\s*1 MB\s*</td>}) # 1_000_000 + 48_576 is exactly 1 MiB
+      expect(body).to be(:match?, %r{nf-num nf-small">\s*1 MB\s*</td>}) # 1_000_000 + 48_576 is exactly 1 MiB
       expect(body.include?("976.6 KB")).to be == false
     end
 
@@ -563,14 +580,14 @@ describe "Naaf::App integration" do
       ])
       body = get("/metrics/interfaces").body
 
-      expect(body).to be(:include?, "<code>ens3</code>")
-      expect(body).to be(:include?, "<code>wg0</code>")
-      expect(body).to be(:include?, "<code>docker0</code>")
+      expect(body).to be(:include?, ">ens3</span>")
+      expect(body).to be(:include?, ">wg0</span>")
+      expect(body).to be(:include?, ">docker0</span>")
       expect(body).to be(:include?, ">wan</span>")
       expect(body).to be(:include?, ">tunnel</span>")
       # An interface with no role gets no chip at all, rather than being called
       # a tunnel because the ternary only ever asked "is it the wan".
-      expect(body.scan(%r{<span class="tag naaf-chip ml-1">}).length).to be == 2
+      expect(body.scan(%r{<span class="naaf-chip">(?:wan|tunnel|exit)</span>}).length).to be == 2
       expect(body).to be(:include?, "1 MB/s")
       expect(body).not.to be(:match?, /NaN|Infinity/)
       expect(body.include?("is not readable here")).to be == false
@@ -586,7 +603,7 @@ describe "Naaf::App integration" do
       body = get("/metrics/interfaces").body
 
       expect(body).to be(:match?, %r{title="since boot">\s*1,234\s*</td>})
-      expect(body).to be(:match?, %r{has-text-grey">\s*11\s*</td>})
+      expect(body).to be(:match?, %r{nf-num nf-small">\s*11\s*</td>})
     end
 
     it "lists the busiest names and clients once the resolver has answered anything" do
@@ -606,8 +623,8 @@ describe "Naaf::App integration" do
       # Both columns populated means neither "nothing yet" arm may show — a
       # single shared guard would blank one of them.
       expect(body.include?("nothing yet")).to be == false
-      expect(body).to be(:match?, /is-danger">\s*failed /)
-      expect(body).to be(:match?, /is-danger">\s*servfail /)
+      expect(body).to be(:match?, /nf-label--down">FAILED 3</)
+      expect(body).to be(:match?, /nf-label--down">SERVFAIL 2</)
       expect(body).to be(:include?, "AAAA suppressed")
       expect(body).not.to be(:match?, /NaN|Infinity/)
     end
@@ -637,8 +654,8 @@ describe "Naaf::App integration" do
       res = get("/")
 
       expect(res.status).to be == 200
-      expect(res.body).to be(:include?, ">online<")
-      expect(res.body).to be(:include?, "<code>wg0</code>")
+      expect(res.body).to be(:include?, ">ONLINE<")
+      expect(res.body).to be(:include?, ">wg0</span>")
       expect(res.body).to be(:include?, "example.com")
       expect(res.body).not.to be(:match?, /NaN|Infinity/)
     end
@@ -647,8 +664,7 @@ describe "Naaf::App integration" do
   it "shows a live indicator while the stream is on" do
     login!
     body = get("/").body
-    expect(body).to be(:include?, "naaf-live")
-    expect(body).to be(:include?, "naaf-dot")
+    expect(body).to be(:include?, %(<span class="naaf-live">live</span>))
   end
 
   it "serves the vendored SSE extension and the stylesheet, cacheably" do
@@ -664,7 +680,7 @@ describe "Naaf::App integration" do
     res = get("/clients")
     expect(res.status).to be == 200
     expect(res.body).to be(:include?, "Add client")
-    expect(res.body).to be(:include?, "Clients")
+    expect(res.body).to be(:include?, %(<h1 class="nf-box__title">clients</h1>))
   end
 
   it "guards /clients behind the same auth gate as every other page" do
@@ -673,27 +689,39 @@ describe "Naaf::App integration" do
     expect(res.headers["location"]).to be == "/login"
   end
 
-  it "sends every client mutation back to the list it was made from" do
+  it "keeps a toggle on the client's page, and sends a delete back to the list" do
     login!
     dave = add_client("dave")
 
-    body = get("/clients").body
+    body = get("/clients/#{dave}").body
     toggled = post("/clients/#{dave}/toggle",
       "_csrf" => csrf_for(body, "/clients/#{dave}/toggle"))
-    expect(toggled.headers["location"]).to be == "/clients"
+    expect(toggled.headers["location"]).to be == "/clients/#{dave}"
 
-    body = get("/clients").body
+    body = get("/clients/#{dave}").body
     deleted = post("/clients/#{dave}/delete",
       "_csrf" => csrf_for(body, "/clients/#{dave}/delete"))
     expect(deleted.headers["location"]).to be == "/clients"
   end
 
-  it "sends a newly added client back to the list" do
+  it "opens a newly added client's own page, where its config is" do
     login!
     body = get("/clients").body
     res = post("/clients", "name" => "erin", "hostname" => "erin", "pubkey" => "",
       "_csrf" => csrf_for(body, "/clients"))
-    expect(res.headers["location"]).to be == "/clients"
+    erin = Naaf.db[:clients].where(name: "erin").get(:id)
+    expect(res.headers["location"]).to be == "/clients/#{erin}"
+    page = get("/clients/#{erin}").body
+    expect(page).to be(:include?, "waiting for a one-time download")
+    expect(page).to be(:include?, %(href="/clients/#{erin}/config/split"))
+  end
+
+  it "lists every client on its own page, linked by name" do
+    login!
+    erin = add_client("erin")
+    body = get("/clients").body
+    expect(body).to be(:include?, %(<a href="/clients/#{erin}">erin</a>))
+    expect(get("/clients/9999").status).to be == 404
   end
 
   # The list is matched with `r.get true`. A bare `r.get` would match any GET
@@ -729,7 +757,7 @@ describe "Naaf::App integration" do
     expect(get("/login").headers["cache-control"]).to be == "no-store"
     login!
     expect(get("/clients").headers["cache-control"]).to be == "no-store"
-    expect(get("/exposed-ports").headers["cache-control"]).to be == "no-store"
+    expect(get("/access").headers["cache-control"]).to be == "no-store"
   end
 
   it "keeps a client config and its QR out of every cache — they carry a private key" do
@@ -740,7 +768,7 @@ describe "Naaf::App integration" do
   end
 
   it "leaves the vendored assets cacheable" do
-    expect(get("/bulma.min.css").headers["cache-control"]).to be_nil
+    expect(get("/naaf-ds.css").headers["cache-control"]).to be_nil
   end
 
   it "sends an already-authenticated admin away from the login form" do
@@ -751,24 +779,24 @@ describe "Naaf::App integration" do
   end
 
   it "returns to the originally requested page after logging in" do
-    expect(get("/exposed-ports").headers["location"]).to be == "/login"
-    expect(login!.headers["location"]).to be == "/exposed-ports"
+    expect(get("/access").headers["location"]).to be == "/login"
+    expect(login!.headers["location"]).to be == "/access"
   end
 
   # A browser fetches /favicon.ico unprompted, and that request hits the auth
   # gate too. Recording it would land the admin on a 404 after logging in.
   it "does not let a browser sub-resource request hijack the post-login page" do
-    get("/exposed-ports")
+    get("/access")
     get("/favicon.ico", accept: "image/avif,image/webp,image/*,*/*;q=0.8")
-    expect(login!.headers["location"]).to be == "/exposed-ports"
+    expect(login!.headers["location"]).to be == "/access"
   end
 
   it "takes the post-login destination from the session, never from a request param" do
-    get("/exposed-ports") # the only thing that may set return_to
+    get("/access") # the only thing that may set return_to
     body = get("/login").body
     res = post("/login", "password" => "secret", "_csrf" => csrf_for(body, "/login"),
       "return_to" => "/settings")
-    expect(res.headers["location"]).to be == "/exposed-ports"
+    expect(res.headers["location"]).to be == "/access"
   end
 
   # `GET //evil.example.com/` leaves PATH_INFO protocol-relative, so an unguarded
@@ -950,26 +978,25 @@ describe "Naaf::App integration" do
   end
 
   # An assertion against get("/") would pass vacuously in both directions — the
-  # flavour buttons live on /clients and nowhere else.
-  it "shows the ws buttons on /clients only while wstunnel is enabled" do
+  # downloads live on the client's own page and nowhere else.
+  it "offers the ws downloads on a client's page only while wstunnel is enabled" do
     login!
-    add_client("jade")
+    jade = add_client("jade")
 
-    body = get("/clients").body
+    body = get("/clients/#{jade}").body
     expect(body).to be(:include?, "/config/split")
     expect(body.include?("/config/split-ws")).to be == false
+    expect(get("/clients").body.include?("/config/")).to be == false
 
     with_wstunnel do
-      body = get("/clients").body
-      expect(body).to be(:include?, "/config/split-ws")
+      body = get("/clients/#{jade}").body
+      expect(body).to be(:include?, "/config/split-ws\"")
       expect(body).to be(:include?, "/config/split-ws-nodns")
-      expect(body).to be(:include?, "split·ws·nodns") # U+00B7, as for split·nodns
-      # are-small sizes every button in the group; losing it changes the row
-      # height of the whole table.
-      expect(body).to be(:include?, "buttons are-small has-addons")
-      # Exactly one QR link per row, and it stays outside the flavour loop.
-      expect(body.scan("/qr/split").length).to be == 1
-      expect(body).to be(:match?, /class="button is-link is-light"[^>]*rel="noopener"/)
+      expect(body).to be(:include?, "Split over wstunnel, no DNS")
+      # A QR only for the three flavours a phone app accepts; the ws pair
+      # carry PreUp hooks the mobile apps reject.
+      expect(body.scan(%r{/qr/[a-z-]+}).sort).to be == %W[/qr/full /qr/split /qr/split-nodns]
+      expect(body).to be(:match?, %r{/qr/split"[^>]*rel="noopener"})
     end
   end
 
@@ -982,10 +1009,13 @@ describe "Naaf::App integration" do
     with_wstunnel("NAAF_WSTUNNEL_PATH_PREFIX" => nil) do
       body = get("/clients").body
       expect(body).to be(:include?, "65-wstunnel")
-      # The one-shot-key banner is already is-warning; a second yellow banner
-      # would stack into one indistinguishable block.
-      expect(body).to be(:include?, "is-warning")
-      expect(body.scan("is-warning").length).to be == 1
+      # An error notice, not a warning: the one-shot-key notice on the client
+      # page is already a warning, and two yellow notices read as one block.
+      expect(body).to be(:include?, "nf-notice--error")
+      kim = Naaf.db[:clients].where(name: "kim").get(:id)
+      page = get("/clients/#{kim}").body
+      expect(page).to be(:include?, "65-wstunnel")
+      expect(page.scan("nf-notice--warn").length).to be == 1
     end
 
     with_wstunnel do
@@ -1025,7 +1055,7 @@ describe "Naaf::App integration" do
   it "accepts a request-specific delete and removes the client" do
     login!
     dave = add_client("dave")
-    body = get("/clients").body
+    body = get("/clients/#{dave}").body
     res = post("/clients/#{dave}/delete", "_csrf" => csrf_for(body, "/clients/#{dave}/delete"))
     expect(res.status).to be == 302
     expect(Naaf.db[:clients][id: dave]).to be_nil
@@ -1034,7 +1064,7 @@ describe "Naaf::App integration" do
   # --- resource management UIs: exposed ports / port forwards / DNS records ---
 
   it "redirects the resource pages to /login when unauthenticated" do
-    %w[/exposed-ports /port-forwards /dns-records].each do |path|
+    %w[/access /routing /dns /tools /sites /clients/1 /exposed-ports /port-forwards /dns-records].each do |path|
       res = get(path)
       expect(res.status).to be == 302
       expect(res.headers["location"]).to be == "/login"
@@ -1083,7 +1113,7 @@ describe "Naaf::App integration" do
     row = Naaf.db[:exposed_ports].first
     expect(row[:port]).to be == 8000
     expect(row[:port_end]).to be == 8100
-    expect(get("/exposed-ports").body).to be(:include?, "8000-8100")
+    expect(get("/access").body).to be(:include?, "8000-8100")
   end
 
   it "rejects a malformed or inverted range without writing a row" do
@@ -1111,7 +1141,7 @@ describe "Naaf::App integration" do
       expect(res.status).to be == 302
     end
     expect(Naaf.db[:exposed_ports].count).to be == 1
-    expect(get("/exposed-ports").body).to be(:include?, "already exposed")
+    expect(get("/access").body).to be(:include?, "already exposed")
 
     # A different protocol, and a non-overlapping neighbour, both still fit.
     post_form("/exposed-ports", "/exposed-ports",
@@ -1132,11 +1162,11 @@ describe "Naaf::App integration" do
     expect(Naaf.db[:exposed_ports].count).to be == 2
   end
 
-  it "groups exposed ports per client and lists a client with nothing exposed" do
+  it "answers what can reach a client on that client's own page" do
     login!
     nas = add_client("nas")
     pi = add_client("pi")
-    add_client("idle")
+    idle = add_client("idle")
     post_form("/exposed-ports", "/exposed-ports",
       "client_id" => pi, "proto" => "udp", "port" => "53")
     post_form("/exposed-ports", "/exposed-ports",
@@ -1144,44 +1174,33 @@ describe "Naaf::App integration" do
     post_form("/exposed-ports", "/exposed-ports",
       "client_id" => nas, "proto" => "tcp", "port" => "8000-8100")
 
-    body = get("/exposed-ports").body
-    # Anchored needles throughout. "22" as a bare substring is satisfied by any
-    # of the base64 CSRF tokens the delete forms carry, and String#index with an
-    # offset returns an ABSOLUTE index — so `index(x, at) > at` can only fail by
-    # raising on nil, which makes it a presence check wearing an ordering hat.
-    heading = ->(name) { body.index(%(<h2 class="title is-5 mb-0">#{name}</h2>)) }
-    port_cell = ->(text) { body.index("<td><code>#{text}</code></td>") }
-    idle_at, nas_at, pi_at = heading["idle"], heading["nas"], heading["pi"]
-    expect([idle_at, nas_at, pi_at]).not.to be(:include?, nil)
-    expect(idle_at).to be < nas_at   # clients.order(:name)
-    expect(nas_at).to be < pi_at
+    # Anchored needles: "22" as a bare substring is satisfied by any of the
+    # base64 CSRF tokens the remove forms carry.
+    cell = ->(body, text) { body.include?(%(<td class="nf-mono nf-mono--ink">#{text}</td>)) }
 
-    # nas's two rows sit between nas's heading and pi's; pi's single row sits
-    # after pi's. A flat interleave puts udp/53 first and fails here.
-    expect(port_cell["22"]).to be > nas_at
-    expect(port_cell["22"]).to be < pi_at
-    expect(port_cell["8000-8100"]).to be > nas_at
-    expect(port_cell["8000-8100"]).to be < pi_at
-    expect(port_cell["53"]).to be > pi_at
+    nas_page = get("/clients/#{nas}").body
+    expect(cell[nas_page, "tcp 22"]).to be == true
+    expect(cell[nas_page, "tcp 8000-8100"]).to be == true
+    expect(cell[nas_page, "udp 53"]).to be == false
 
-    empty_at = body.index("No ports exposed. Other spokes cannot reach this client.")
-    expect(empty_at).to be > idle_at
-    expect(empty_at).to be < nas_at
+    pi_page = get("/clients/#{pi}").body
+    expect(cell[pi_page, "udp 53"]).to be == true
+    expect(cell[pi_page, "tcp 22"]).to be == false
+
+    expect(get("/clients/#{idle}").body).to be(:include?, "None. Other clients can ping idle and nothing else.")
+
+    # The access page lists all three, each naming its client.
+    access = get("/access").body
+    %w[tcp\ 22 tcp\ 8000-8100 udp\ 53].each { |text| expect(cell[access, text]).to be == true }
+    expect(access).to be(:include?, %(<a href="/clients/#{nas}">nas</a>))
+    expect(access).to be(:include?, %(<a href="/clients/#{pi}">pi</a>))
   end
 
-  # The page is opened to answer "what can reach this machine". A client that is
-  # absent from it reads as "I have not looked yet" rather than as "nothing", so
-  # the global empty state is additional to the per-client boxes, not instead.
-  it "still lists every client when nothing at all is exposed" do
+  it "says so when nothing at all is exposed" do
     login!
     add_client("nas")
-    add_client("pi")
-
-    body = get("/exposed-ports").body
-    expect(body).to be(:include?, "No exposed ports. Spoke-to-spoke traffic is fully denied.")
-    expect(body).to be(:include?, %(<h2 class="title is-5 mb-0">nas</h2>))
-    expect(body).to be(:include?, %(<h2 class="title is-5 mb-0">pi</h2>))
-    expect(body).to be(:include?, "No ports exposed. Other spokes cannot reach this client.")
+    body = get("/access").body
+    expect(body).to be(:include?, "No exposed services. Client-to-client traffic is fully denied.")
   end
 
   # The FK cascade should make this unreachable; the point of the block is that a
@@ -1198,10 +1217,10 @@ describe "Naaf::App integration" do
       Naaf.db.run("PRAGMA foreign_keys = ON")
     end
 
-    body = get("/exposed-ports").body
-    expect(body).to be(:include?, "Orphaned ports")
-    expect(body).to be(:include?, "box naaf-warn")
-    expect(body).to be(:include?, "<td><code>22</code></td>")
+    body = get("/access").body
+    expect(body).to be(:include?, "orphaned services")
+    expect(body).to be(:include?, "nf-box--plain naaf-warn")
+    expect(body).to be(:include?, %(<td class="nf-mono nf-mono--ink">tcp 22</td>))
   end
 
   it "rejects an exposed port for an unknown client" do
@@ -1253,12 +1272,12 @@ describe "Naaf::App integration" do
       "client_id" => nas, "proto" => "tcp", "public_port" => "22", "target_port" => "22")
     expect(Naaf.db[:port_forwards].where(public_port: 22).count).to be == 0
     expect(res.status).to be == 302
-    expect(get("/port-forwards").body).to be(:include?, "SSH")
+    expect(get("/access").body).to be(:include?, "SSH")
 
     post_form("/port-forwards", "/port-forwards",
       "client_id" => nas, "proto" => "udp", "public_port" => "51820", "target_port" => "51820")
     expect(Naaf.db[:port_forwards].where(public_port: 51820).count).to be == 0
-    expect(get("/port-forwards").body).to be(:include?, "WireGuard")
+    expect(get("/access").body).to be(:include?, "WireGuard")
 
     # Protocol-aware: neither of those ports is taken on the other protocol, and
     # refusing them would be a restriction with nothing behind it.
@@ -1284,7 +1303,7 @@ describe "Naaf::App integration" do
       post_form("/port-forwards", "/port-forwards",
         "client_id" => nas, "proto" => "tcp", "public_port" => "443", "target_port" => "443")
       expect(Naaf.db[:port_forwards].where(public_port: 443).count).to be == 0
-      expect(get("/port-forwards").body).to be(:include?, "wstunnel")
+      expect(get("/access").body).to be(:include?, "wstunnel")
     end
   end
 
@@ -1299,7 +1318,7 @@ describe "Naaf::App integration" do
 
     post_form("/port-forwards", "/port-forwards/#{id}/toggle", {})
     expect(Naaf.db[:port_forwards][id: id][:enabled]).to be == false
-    expect(get("/port-forwards").body).to be(:include?, "SSH")
+    expect(get("/access").body).to be(:include?, "SSH")
 
     # Turning one OFF is always allowed, whatever port it names.
     Naaf.db[:port_forwards].where(id: id).update(enabled: true)
@@ -1340,8 +1359,8 @@ describe "Naaf::App integration" do
   it "shows automatic client, gateway and apex records on the DNS page" do
     login!
     add_client("nas")
-    body = get("/dns-records").body
-    expect(body).to be(:include?, "Automatic records")
+    body = get("/dns").body
+    expect(body).to be(:include?, "names in .vpn")
     expect(body).to be(:include?, "nas.vpn")
     expect(body).to be(:include?, "gateway.vpn")
   end
@@ -1350,7 +1369,7 @@ describe "Naaf::App integration" do
     login!
     add_client("nas")
     post_form("/dns-records", "/dns-records", "name" => "nas.vpn", "value" => "10.8.0.99")
-    expect(get("/dns-records").body).to be(:include?, "overridden by static")
+    expect(get("/dns").body).to be(:include?, "OVERRIDDEN BY STATIC")
   end
 
   # Renderers::WireGuard writes the name into wg0.conf as `# <name> (<host>)`,
@@ -1459,14 +1478,15 @@ describe "Naaf::App integration" do
     post_form("/extra-routes", "/extra-routes", "client_id" => "", "cidr" => "192.168.1.0/24")
     post_form("/extra-routes", "/extra-routes", "client_id" => "", "cidr" => "10.20.0.0/16")
 
-    body = get("/extra-routes").body
-    expect(body).to be(:include?, "<code>192.168.1.0/24</code>")
-    expect(body).to be(:include?, "From sites")
-    expect(body).to be(:include?, "managed on Sites")
-    expect(body).to be(:include?, "also routed by site room")
-    expect(body).not.to be(:include?, "also routed by site off")
+    body = get("/routing").body
+    room = Naaf.db[:sites].where(name: "room").first
+    expect(body).to be(:include?, %(<td class="nf-mono nf-mono--ink">192.168.1.0/24</td>))
+    expect(body).to be(:include?, %(<a href="/sites/#{room[:id]}">site room</a>))
+    expect(body).to be(:include?, %(<a href="/sites/#{off[:id]}">site off</a>))
+    expect(body).to be(:include?, "ALSO ROUTED BY SITE ROOM")
+    expect(body).not.to be(:include?, "ALSO ROUTED BY SITE OFF")
     room_net = Naaf.db[:site_networks].where(cidr: "192.168.1.0/24").first
-    expect(body).to be(:include?, %(<span class="tag naaf-chip">disabled</span>))
+    expect(body).to be(:include?, %(<span class="nf-label nf-label--off">DISABLED</span>))
     # The read-only contract, asserted against the URL a Remove button would
     # really carry (/site_networks/ is a shape this app has never emitted, so
     # the assertion it replaces could not fail).
@@ -1579,31 +1599,29 @@ describe "Naaf::App integration" do
 
   it "renders the instruction banner with this box's public key" do
     login!
-    body = get("/sites").body
+    add_site
+    body = get("/sites/#{Naaf.db[:sites].first[:id]}").body
     expect(body).to be(:include?, "SRVPUB")
     expect(body).to be(:include?, "10.8.0.0/24")
-    expect(body).to be(:include?, "Sites")
+    expect(body).to be(:include?, "on the remote side")
   end
 
-  # Bulma's .level-item is flex-shrink: 0, so a wide panel inside the header row
-  # widens the row rather than wrapping, and the box runs off the right of the
-  # screen -- taking Delete and half the fields with it. The edit panel has to
-  # sit outside the level, below the summary line whose values it edits.
-  it "keeps the site edit panel out of the header level row" do
+  # The edit form folds away behind a summary, and the two hazardous
+  # controls sit in the danger zone, never inside the edit form.
+  it "keeps the site edit form apart from toggle and delete" do
     login!
     add_site
     id = Naaf.db[:sites].first[:id]
-    body = get("/sites").body
-    header = body[/<div class="level mb-2.*?<p class="is-size-7 mb-3">/m]
-    expect(header).not.to be(:nil?)
-    # The row keeps only the two narrow controls.
-    expect(header).to be(:include?, %(action="/sites/#{id}/toggle"))
-    expect(header).to be(:include?, %(action="/sites/#{id}/delete"))
-    expect(header).not.to be(:include?, %(action="/sites/#{id}"))
-    expect(header).not.to be(:include?, %(name="endpoint_host"))
-    # And the panel is still rendered, further down the box.
-    expect(body).to be(:include?, %(<form method="post" action="/sites/#{id}" class=))
-    expect(body).to be(:include?, %(name="endpoint_host"))
+    body = get("/sites/#{id}").body
+    edit = body[%r{<details class="naaf-more">\s*<summary>Change name.*?</details>}m]
+    expect(edit).not.to be(:nil?)
+    expect(edit).to be(:include?, %(action="/sites/#{id}"))
+    expect(edit).to be(:include?, %(name="endpoint_host"))
+    expect(edit).not.to be(:include?, %(action="/sites/#{id}/toggle"))
+    expect(edit).not.to be(:include?, %(action="/sites/#{id}/delete"))
+    danger = body[%r{<section class="nf-danger">.*?</section>}m]
+    expect(danger).to be(:include?, %(action="/sites/#{id}/toggle"))
+    expect(danger).to be(:include?, %(action="/sites/#{id}/delete"))
   end
 
   it "edits an existing site's endpoint, key, keepalive and masquerade" do
@@ -1678,8 +1696,8 @@ describe "Naaf::App integration" do
     login!
     add_site
     site = Naaf.db[:sites].first
-    body = get("/sites").body
-    expect(body).to be(:include?, ">Edit</summary>")
+    body = get("/sites/#{site[:id]}").body
+    expect(body).to be(:include?, ">Change name, key, endpoint, address or masquerade</summary>")
     expect(body).to be(:include?, %(action="/sites/#{site[:id]}"))
     expect(body).to be(:include?, %(value="#{site_pub}"))
   end
@@ -1763,8 +1781,8 @@ describe "Naaf::App integration" do
   it "reports backups as disabled when they are off" do
     login!
     body = get("/settings").body
-    expect(body).to be(:include?, "Last backup")
-    expect(body).to be(:include?, "disabled") # test/helper.rb sets NAAF_BACKUP_ENABLED=0
+    expect(body).to be(:include?, "backups")
+    expect(body).to be(:include?, %(<span class="nf-label nf-label--warn">DISABLED</span>)) # test/helper.rb sets NAAF_BACKUP_ENABLED=0
   end
 
   it "names the newest snapshot on the settings page once one exists" do
@@ -1776,7 +1794,7 @@ describe "Naaf::App integration" do
       ENV["NAAF_BACKUP_DIR"] = dir
       begin
         body = get("/settings").body
-        expect(body).to be(:include?, "none yet")
+        expect(body).to be(:include?, "None yet.")
 
         Naaf::Backup.new(Naaf.db, dir: dir, keep: 3).run!(now: Time.utc(2026, 1, 1, 12))
         expect(get("/settings").body).to be(:include?, "naaf-20260101T120000Z.db")
@@ -1830,16 +1848,16 @@ describe "Naaf::App integration" do
     end
 
     it "is behind the session like every other page" do
-      expect(get("/troubleshoot").headers["location"]).to be == "/login"
+      expect(get("/tools").headers["location"]).to be == "/login"
       expect(get("/troubleshoot/flow?src=10.8.0.2&dst=10.8.0.3&proto=tcp&dport=22")
         .headers["location"]).to be == "/login"
     end
 
     it "renders the flow tester with no result until one is asked for" do
       login!
-      body = get("/troubleshoot").body
-      expect(body).to be(:include?, "Flow tester")
-      expect(body).to be(:include?, %(action="/troubleshoot/flow"))
+      body = get("/tools").body
+      expect(body).to be(:include?, "check a path")
+      expect(body).to be(:include?, %(hx-get="/troubleshoot/flow"))
       expect(body).not.to be(:include?, "REACHABLE")
       expect(body).not.to be(:include?, "BLOCKED")
     end
@@ -2019,7 +2037,7 @@ describe "Naaf::App integration" do
     it "swaps a bare fragment for htmx and a whole page without it" do
       login!
       with_stub do
-        body = get("/troubleshoot").body
+        body = get("/tools").body
         token = csrf_for(body, "/troubleshoot/ping")
         res = mr.post("/troubleshoot/ping",
           cookie_env.merge(:params => {"host" => "1.1.1.1", "_csrf" => token},
@@ -2042,7 +2060,7 @@ describe "Naaf::App integration" do
       # Lift the tokens while the forms still exist: they are bound to the path
       # and the session, not to a particular render, so the 404 below is the
       # route refusing and not the CSRF check firing first.
-      body = get("/troubleshoot").body
+      body = get("/tools").body
       tokens = %w[ping traceroute curl]
         .to_h { |tool| [tool, csrf_for(body, "/troubleshoot/#{tool}")] }
       expect(tokens.values).not.to be(:include?, nil)
@@ -2051,10 +2069,10 @@ describe "Naaf::App integration" do
       ENV["NAAF_DIAG_ENABLED"] = "0"
       Naaf::Config.reset!
       begin
-        page = get("/troubleshoot").body
+        page = get("/tools").body
         expect(page).not.to be(:include?, "/troubleshoot/ping")
         # The flow tester reads the database only, so it stays either way.
-        expect(page).to be(:include?, "Flow tester")
+        expect(page).to be(:include?, "check a path")
 
         tokens.each do |tool, token|
           res = post("/troubleshoot/#{tool}", "host" => "1.1.1.1", "_csrf" => token)
@@ -2081,8 +2099,8 @@ describe "Naaf::App integration" do
 
     it "shows all four headings on the page" do
       login!
-      body = get("/troubleshoot").body
-      ["Ping", "Traceroute", "Curl", "Flow tester"].each do |heading|
+      body = get("/tools").body
+      ["Ping", "Traceroute", "Curl", "check a path"].each do |heading|
         expect(body).to be(:include?, heading)
       end
     end
@@ -2108,9 +2126,9 @@ describe "Naaf::App integration" do
       expect(row[:port]).to be == 53
       expect(row[:site_id]).to be_nil
 
-      body = get("/dns-records").body
-      expect(body).to be(:include?, "Conditional forwarding")
-      expect(body).to be(:include?, "<code>*.example.com</code>")
+      body = get("/dns").body
+      expect(body).to be(:include?, "forwarding")
+      expect(body).to be(:include?, %(<td class="nf-mono nf-mono--ink">*.example.com</td>))
       expect(body).to be(:include?, "/dns-forwarders/#{row[:id]}/delete")
 
       post_form("/dns-records", "/dns-forwarders/#{row[:id]}/delete", {})
@@ -2134,16 +2152,16 @@ describe "Naaf::App integration" do
     it "refuses a bare top-level domain" do
       login!
       res = forward(suffix: "com")
-      expect(res.headers["location"]).to be == "/dns-records"
+      expect(res.headers["location"]).to be == "/dns"
       expect(Naaf.db[:dns_forwarders].count).to be == 0
-      expect(get("/dns-records").body).to be(:include?, "at least two labels")
+      expect(get("/dns").body).to be(:include?, "at least two labels")
     end
 
     it "refuses a name inside the internal zone, which this resolver answers" do
       login!
       forward(suffix: "nas.vpn")
       expect(Naaf.db[:dns_forwarders].count).to be == 0
-      expect(get("/dns-records").body).to be(:include?, "inside the internal zone")
+      expect(get("/dns").body).to be(:include?, "inside the internal zone")
     end
 
     it "refuses 0.0.0.0 and this resolver's own listening address" do
@@ -2152,7 +2170,7 @@ describe "Naaf::App integration" do
       forward(suffix: "b.example.com", server: "10.8.0.1")
       forward(suffix: "c.example.com", server: "127.0.0.1")
       expect(Naaf.db[:dns_forwarders].count).to be == 0
-      expect(get("/dns-records").body).to be(:include?, "loop back to itself")
+      expect(get("/dns").body).to be(:include?, "loop back to itself")
     end
 
     # Port-sensitive on purpose: 127.0.0.1:5335 is a legitimate local recursor.
@@ -2167,7 +2185,7 @@ describe "Naaf::App integration" do
       forward
       forward(server: "1.1.1.1")
       expect(Naaf.db[:dns_forwarders].count).to be == 1
-      body = get("/dns-records").body
+      body = get("/dns").body
       expect(body).to be(:include?, "already forwarded to 9.9.9.9 by a global rule")
       expect(body).not.to be(:include?, "That entry already exists")
     end
@@ -2190,7 +2208,7 @@ describe "Naaf::App integration" do
       site_with_dns(name: "room")
       forward(suffix: "roomkoetje.be")
       expect(Naaf.db[:dns_forwarders].count).to be == 1
-      expect(get("/dns-records").body).to be(:include?, "by site room")
+      expect(get("/dns").body).to be(:include?, "by site room")
     end
 
     it "creates a site with a resolver and lists it read-only on the DNS page" do
@@ -2201,7 +2219,7 @@ describe "Naaf::App integration" do
       expect(row[:site_id]).to be == site[:id]
       expect(row[:server]).to be == "192.168.1.53"
 
-      body = get("/dns-records").body
+      body = get("/dns").body
       expect(body).to be(:include?, "site room")
       expect(body).not.to be(:include?, "/dns-forwarders/#{row[:id]}/delete")
     end
@@ -2223,8 +2241,8 @@ describe "Naaf::App integration" do
       site = Naaf.db[:sites].first
       row = Naaf.db[:dns_forwarders].where(suffix: "koetje.local").first
 
-      body = get("/sites").body
-      expect(body).to be(:include?, "<code>*.koetje.local</code>")
+      body = get("/sites/#{site[:id]}").body
+      expect(body).to be(:include?, %(<td class="nf-mono nf-mono--ink">*.koetje.local</td>))
       post_form("/sites", "/sites/#{site[:id]}/forwarders/#{row[:id]}/delete", {})
       expect(Naaf.db[:dns_forwarders].map { |f| f[:suffix] }).to be == ["roomkoetje.be"]
     end
@@ -2417,12 +2435,12 @@ describe "Naaf::App integration" do
 
     it "renders the empty state with the WARP button and the manual form" do
       login!
-      body = get("/exit").body
-      expect(body).to be(:include?, "Internet exit")
+      body = get("/routing").body
+      expect(body).to be(:include?, "internet exit")
       expect(body).to be(:include?, "Register with Cloudflare WARP")
       expect(body).to be(:include?, %(action="/exit/warp"))
       expect(body).to be(:include?, %(action="/exit"))
-      expect(body).to be(:include?, "Full-tunnel clients leave via this peer")
+      expect(body).to be(:include?, "Full-tunnel clients leave through this peer")
     end
 
     it "adds a manual exit, refuses a second insert, toggles and deletes with apply!" do
@@ -2436,7 +2454,7 @@ describe "Naaf::App integration" do
       expect(row[:provider]).to be == "manual"
       expect(Naaf::App.reconciler.applies).to be == 1
 
-      body = get("/exit").body
+      body = get("/routing").body
       expect(body.include?(exit_priv)).to be == false
       expect(body.include?('name="privkey"')).to be == false
 
@@ -2461,7 +2479,7 @@ describe "Naaf::App integration" do
       expect(row[:privkey]).to be == "PRIV1"
       expect(row[:pubkey]).to be == "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0KeGh6gWfdRcDsY="
       expect(row[:address]).to be == "172.16.0.2"
-      body = get("/exit").body
+      body = get("/routing").body
       expect(body.include?("PRIV1")).to be == false
       expect(body).to be(:include?, "warp")
       expect(body.include?("TOKEN")).to be == false
@@ -2501,11 +2519,11 @@ describe "Naaf::App integration" do
       login!
       add_vpn_exit("10.8.0.1")
       expect(Naaf.db[:exits].count).to be == 0
-      expect(get("/exit").body).to be(:include?, "this box's own VPN address")
+      expect(get("/routing").body).to be(:include?, "this box&#39;s own VPN address")
 
       add_vpn_exit("10.8.0.77")
       expect(Naaf.db[:exits].count).to be == 0
-      expect(get("/exit").body).to be(:include?, "no enabled client has that address")
+      expect(get("/routing").body).to be(:include?, "no enabled client has that address")
 
       id = add_client("brainrot")
       Naaf.db[:clients].where(id: id).update(enabled: false)
@@ -2515,8 +2533,8 @@ describe "Naaf::App integration" do
       Naaf.db[:clients].where(id: id).update(enabled: true)
       add_vpn_exit(client_ip(id))
       expect(Naaf.db[:exits].first[:endpoint]).to be == "#{client_ip(id)}:51821"
-      body = get("/exit").body
-      expect(body).to be(:include?, "Reached through VPN client <strong>brainrot</strong>")
+      body = get("/routing").body
+      expect(body).to be(:include?, %(Reached through client <a href="/clients/#{id}">brainrot</a>))
     end
 
     it "caps the MTU of an exit reached through the VPN at wg0's minus 60" do
@@ -2524,7 +2542,7 @@ describe "Naaf::App integration" do
       ip = client_ip(add_client("brainrot"))
       add_vpn_exit(ip, mtu: "1361")
       expect(Naaf.db[:exits].count).to be == 0
-      expect(get("/exit").body).to be(:include?, "at most 1360")
+      expect(get("/routing").body).to be(:include?, "at most 1360")
       add_vpn_exit(ip, mtu: "1360")
       expect(Naaf.db[:exits].first[:mtu]).to be == 1360
     end
@@ -2533,7 +2551,7 @@ describe "Naaf::App integration" do
       login!
       add_exit(mtu: "1400")
       expect(Naaf.db[:exits].first[:mtu]).to be == 1400
-      expect(get("/exit").body).not.to be(:include?, "Reached through VPN client")
+      expect(get("/routing").body).not.to be(:include?, "Reached through VPN client")
     end
 
     it "refuses to enable an exit whose client was disabled while it was off" do
@@ -2548,12 +2566,15 @@ describe "Naaf::App integration" do
       expect(Naaf.db[:clients][id: id][:enabled]).to be == false
       post_form("/exit", "/exit/#{exit_id}/toggle", {})
       expect(Naaf.db[:exits][id: exit_id][:enabled]).to be == false
-      expect(get("/exit").body).to be(:include?, "no enabled client has that address")
+      expect(get("/routing").body).to be(:include?, "no enabled client has that address")
     end
 
     it "will not delete the client carrying the exit, nor disable it under an enabled exit" do
       login!
       id = add_client("brainrot")
+      # The client page drops its Delete button while the client carries the
+      # exit, so lift the token first: the route must refuse on its own.
+      delete_token = csrf_for(get("/clients/#{id}").body, "/clients/#{id}/delete")
       add_vpn_exit(client_ip(id))
       exit_id = Naaf.db[:exits].first[:id]
       applies = Naaf::App.reconciler.applies
@@ -2561,7 +2582,7 @@ describe "Naaf::App integration" do
       post_form("/clients", "/clients/#{id}/toggle", {})
       expect(Naaf.db[:clients][id: id][:enabled]).to be == true
       expect(get("/clients").body).to be(:include?, "Disable the exit first")
-      post_form("/clients", "/clients/#{id}/delete", {})
+      post("/clients/#{id}/delete", "_csrf" => delete_token)
       expect(Naaf.db[:clients][id: id].nil?).to be == false
       expect(get("/clients").body).to be(:include?, "Repoint or delete the exit first")
       expect(Naaf::App.reconciler.applies).to be == applies
@@ -2571,7 +2592,7 @@ describe "Naaf::App integration" do
       post_form("/exit", "/exit/#{exit_id}/toggle", {})
       post_form("/clients", "/clients/#{id}/toggle", {})
       expect(Naaf.db[:clients][id: id][:enabled]).to be == false
-      post_form("/clients", "/clients/#{id}/delete", {})
+      post("/clients/#{id}/delete", "_csrf" => delete_token)
       expect(Naaf.db[:clients][id: id].nil?).to be == false
 
       post_form("/exit", "/exit/#{exit_id}/delete", {})

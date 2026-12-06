@@ -1,0 +1,54 @@
+<%# Exit connection fields, shared by "add manually" and the edit form. %>
+<% ep_host, _, ep_port = ex ? ex[:endpoint].rpartition(":") : ["", nil, "2408"] %>
+<div class="naaf-row">
+  <label class="nf-field">
+    <span class="nf-field__label">Name</span>
+    <input class="nf-input" type="text" name="name" value="<%= h(ex ? ex[:name] : "Internet exit") %>" required>
+  </label>
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Peer public key</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="pubkey" value="<%= h(ex ? ex[:pubkey] : "") %>"
+           required autocomplete="off" placeholder="Remote WireGuard public key">
+  </label>
+</div>
+<% unless ex %>
+  <label class="nf-field">
+    <span class="nf-field__label">This box's private key (optional; blank generates one)</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="privkey" autocomplete="off">
+  </label>
+<% end %>
+<div class="naaf-row">
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Endpoint host</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="endpoint_host" value="<%= h(ep_host) %>" required
+           placeholder="engage.cloudflareclient.com">
+  </label>
+  <label class="nf-field naaf-narrow">
+    <span class="nf-field__label">Port</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="number" name="endpoint_port" value="<%= h(ep_port) %>" min="1" max="65535" required>
+  </label>
+  <label class="nf-field naaf-narrow">
+    <span class="nf-field__label">Keepalive</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="number" name="keepalive" value="<%= ex ? ex[:keepalive] : 25 %>" min="1" max="65535">
+  </label>
+</div>
+<div class="naaf-row">
+  <label class="nf-field">
+    <span class="nf-field__label">Assigned IPv4 address</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="address" value="<%= h(ex ? ex[:address] : "") %>" placeholder="172.16.0.2" required>
+  </label>
+  <label class="nf-field naaf-narrow">
+    <span class="nf-field__label">MTU</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="number" name="mtu" value="<%= ex ? ex[:mtu] : 1280 %>" min="1280" max="1500">
+  </label>
+</div>
+<div class="naaf-row">
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Preshared key (optional<%= ex ? "; blank clears it" : "" %>)</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="psk" value="<%= h(ex ? ex[:psk].to_s : "") %>" autocomplete="off">
+  </label>
+  <label class="nf-field">
+    <span class="nf-field__label">Notes</span>
+    <input class="nf-input" type="text" name="notes" value="<%= h(ex ? ex[:notes].to_s : "") %>">
+  </label>
+</div>
