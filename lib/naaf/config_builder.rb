@@ -645,6 +645,10 @@ module Naaf
         "-o", "ExitOnForwardFailure=yes",
         "-o", "StrictHostKeyChecking=yes",
         "-o", "HostKeyAlgorithms=ssh-ed25519",
+        # Hybrid PQ KEX only: the client refuses a classical key exchange.
+        # sntrup needs OpenSSH 9.0+; mlkem needs 9.9+. Host and user keys stay
+        # ed25519: Debian 13's OpenSSH 10.0 has no ML-DSA key types.
+        "-o", "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com",
         "-o", "UserKnownHostsFile=#{SSH_KNOWN_HOSTS}",
         "-o", "ServerAliveInterval=25",
         "-i", SSH_IDENTITY,

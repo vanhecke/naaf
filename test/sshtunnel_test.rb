@@ -99,6 +99,8 @@ describe "SSH tunnel transport" do
       expect(h[1]).to be(:include?, "-i /etc/wireguard/naaf-sshtunnel")
       expect(h[1]).to be(:include?, "StrictHostKeyChecking=yes")
       expect(h[1]).to be(:include?, "HostKeyAlgorithms=ssh-ed25519")
+      expect(h[1]).to be(:include?,
+        "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com")
       expect(h[1].include?("accept-new")).to be == false
       expect(h[1]).to be(:include?, "umask 077")
       expect(h[1]).to be(:include?, "203.0.113.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT")

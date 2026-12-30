@@ -219,6 +219,7 @@ The SSH hook uses:
 - `IdentitiesOnly=yes` and `-i /etc/wireguard/naaf-sshtunnel`
 - `ExitOnForwardFailure=yes` — a refused forward is a failed `PreUp`
 - `StrictHostKeyChecking=yes` and `HostKeyAlgorithms=ssh-ed25519`
+- `KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com`
 - a dedicated known-hosts file, rewritten on every `up` from the pin in the config
 - `ServerAliveInterval=25` so a quiet tunnel is not dropped by a middlebox
 
@@ -248,6 +249,25 @@ The pin is baked into the file the client downloaded. After
 `ssh-keygen -A` or a restore onto a new box that minted new host keys,
 every `split-ssh` / `split-ssh-nodns` client must download again. Plain
 `split` and the `ws` flavors are unaffected.
+
+### 3.4b Post-quantum key exchange
+
+The client `PreUp` sets `KexAlgorithms` to hybrid post-quantum methods
+only, so ssh refuses a classical key exchange. That list needs OpenSSH
+**9.0 or newer** for sntrup (`sntrup761x25519-sha512`) and **9.9 or
+newer** for mlkem (`mlkem768x25519-sha256`). OpenSSH rejects a
+`KexAlgorithms` list that names a method it does not know, so a client
+whose `ssh` predates mlkem needs 9.9. This is client-side only:
+`KexAlgorithms` is not permitted inside a `Match` block, and the hub
+sshd drop-in is unchanged.
+
+Host and user keys stay **ed25519**. Debian 13's OpenSSH 10.0 has no
+ML-DSA key types, so the pin in §3.4a and the key you paste in §3.2
+are the same algorithms as before.
+
+WireGuard's own post-quantum layer is the **preshared key** already
+emitted on every flavor, including `split-ssh`. The SSH KEX restriction
+covers the outer tcp/22 session; the PSK covers the inner tunnel.
 
 ### 3.5 Guards, pidfiles, one tunnel at a time
 
@@ -370,6 +390,8 @@ sudo wg-quick down ./laptop-ssh.conf
 - **Rotating the hub SSH host key reissues every ssh config.** §3.4a.
 - **A missing `/etc/ssh/ssh_host_ed25519_key.pub` makes the ssh download a
   500.** There is no TOFU fallback.
+- **The client `ssh` must speak a hybrid PQ KEX.** OpenSSH 9.0+ for
+  sntrup, 9.9+ for mlkem. An older client fails the handshake. §3.4b.
 - **This feature never opens a port and never writes `/etc/nftables.conf`.**
   If tcp/22 is unreachable, the problem is the same SSH path root already
   uses.

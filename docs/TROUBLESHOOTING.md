@@ -445,6 +445,9 @@ sudo wg show
 - **`Host key verification failed`** → the hub host key no longer matches
   the pin in the config. Re-download after a host-key rotation, or you
   are not talking to this hub.
+- **`no matching key exchange method found`** → the client `ssh` is
+  older than OpenSSH 9.0, or cannot offer the hybrid PQ algorithms the
+  hook requires. [`SSHTUNNEL.md` §3.4b](SSHTUNNEL.md).
 - **`administratively prohibited` / forward refused** → the drop-in's
   `PermitOpen` does not match the port the hook asked for, or wstunnel is
   not listening on loopback.
