@@ -97,6 +97,13 @@ describe "SSH tunnel transport" do
       expect(h[1]).to be(:include?, "-L 127.0.0.1:18443:127.0.0.1:443")
       expect(h[1]).to be(:include?, "naaf-tunnel@203.0.113.5")
       expect(h[1]).to be(:include?, "-i /etc/wireguard/naaf-sshtunnel")
+      expect(h[1]).to be(:include?, "StrictHostKeyChecking=yes")
+      expect(h[1]).to be(:include?, "HostKeyAlgorithms=ssh-ed25519")
+      expect(h[1].include?("accept-new")).to be == false
+      expect(h[1]).to be(:include?, "umask 077")
+      expect(h[1]).to be(:include?, "203.0.113.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT")
+      expect(h[1]).to be(:include?, "[203.0.113.5]:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT")
+      expect(h[1]).to be(:include?, ">/var/run/naaf-sshtunnel-known_hosts")
       expect(h[2]).to be(:include?, "wstunnel client")
       expect(h[2]).to be(:include?, "wss://127.0.0.1:18443")
       expect(h[2]).to be(:include?, "--tls-sni-override 203.0.113.5")
@@ -113,6 +120,31 @@ describe "SSH tunnel transport" do
     @db[:extra_routes].update(cidr: "203.0.113.0/24")
     with_sshtunnel do
       expect(render_error("split-ssh")).to be =~ /contains the endpoint address/
+    end
+  end
+
+  it "refuses to render when the hub host key cannot be read" do
+    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+      with_host_key_file(nil) do
+        expect(render_error("split-ssh")).to be =~ /host key .* missing or unreadable/
+      end
+    end
+  end
+
+  it "refuses a host key file that is not an ed25519 public key" do
+    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+      with_host_key_file("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC not-ed25519") do
+        expect(render_error("split-ssh")).to be =~ /host key .* missing or malformed/
+      end
+    end
+  end
+
+  it "pins endpoint_host in known_hosts when the settings row has one" do
+    @db[:settings].update(endpoint_host: "vpn.example.com")
+    with_sshtunnel do
+      preup = hooks(build("split-ssh"))[1]
+      expect(preup).to be(:include?, "vpn.example.com ssh-ed25519 ")
+      expect(preup).to be(:include?, "[vpn.example.com]:22 ssh-ed25519 ")
     end
   end
 

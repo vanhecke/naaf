@@ -421,10 +421,11 @@ sudo sqlite3 /var/lib/naaf/naaf.db 'select name,enabled,ssh_pubkey from clients;
   console is the way back in if reload already locked you out.
 
 A 500 on the ssh config download is one of: SSH flag off is a 404; missing
-client SSH key; wstunnel not provisioned (path prefix); a route that would
-capture the transport; or the same TLS refusals as `split-ws`. The message
-is in `journalctl -u naaf`. A 500 does not burn the one-shot WireGuard
-private key.
+client SSH key; wstunnel not provisioned (path prefix); the hub ed25519
+host key unreadable (`/etc/ssh/ssh_host_ed25519_key.pub`); a route that
+would capture the transport; or the same TLS refusals as `split-ws`. The
+message is in `journalctl -u naaf`. A 500 does not burn the one-shot
+WireGuard private key.
 
 ### Client side
 
@@ -441,6 +442,9 @@ sudo wg show
   [`SSHTUNNEL.md`](SSHTUNNEL.md).
 - **`Permission denied (publickey)`** → the public half is not on the
   client row, the client is disabled, or the private key does not match.
+- **`Host key verification failed`** → the hub host key no longer matches
+  the pin in the config. Re-download after a host-key rotation, or you
+  are not talking to this hub.
 - **`administratively prohibited` / forward refused** → the drop-in's
   `PermitOpen` does not match the port the hook asked for, or wstunnel is
   not listening on loopback.

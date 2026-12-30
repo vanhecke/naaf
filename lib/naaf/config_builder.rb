@@ -59,6 +59,10 @@ module Naaf
     # wg-quick runs hooks as root, so this is root's path, not the user's.
     SSH_IDENTITY = "/etc/wireguard/naaf-sshtunnel"
     SSH_SAFE_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+    # World-readable on Debian. The naaf user can read it at render time and
+    # pin it into the client config; a missing file is a refuse, never TOFU.
+    SSH_HOST_KEY_PUB = "/etc/ssh/ssh_host_ed25519_key.pub"
+    SSH_HOST_KEY = /\Assh-ed25519 ([A-Za-z0-9+\/]+=*)(?: [^\r\n]*)?\z/
 
     # wg-quick runs each hook as `(eval "$hook")` AS ROOT on the client machine,
     # and Config[] prefers ENV — so any value that reaches naaf.service's
@@ -111,6 +115,14 @@ module Naaf
       def sshtunnel? = Config.bool("NAAF_SSHTUNNEL_ENABLED")
 
       def sshtunnel_ready? = sshtunnel? && wstunnel_ready?
+
+      # Production always reads the hub's own file. Tests point this at a
+      # fixture: the workstation that runs the suite has no host key.
+      def ssh_host_key_pub_path
+        @ssh_host_key_pub_path || SSH_HOST_KEY_PUB
+      end
+
+      attr_writer :ssh_host_key_pub_path
 
       # Enabled is the operator's intent; ready is whether 65-wstunnel.sh has
       # actually run. Without a valid prefix every config we could emit would
@@ -586,13 +598,26 @@ module Naaf
       raise ArgumentError, "NAAF_SSHTUNNEL_USER is malformed" unless SSH_SAFE_USER.match?(user)
 
       ws_port_n = ws_port(Config["NAAF_WSTUNNEL_PORT"], "NAAF_WSTUNNEL_PORT")
+      host_key = hub_host_key
 
       {
         endpoint: "#{user}@#{host}:22",
         guard: ssh_guard_hook,
-        preup: ssh_preup_hook(user: user, host: host, ws_port: ws_port_n),
+        preup: ssh_preup_hook(user: user, host: host, ws_port: ws_port_n, host_key: host_key),
         postdown: ssh_postdown_hook
       }
+    end
+
+    # type + blob only. The file's comment is dropped so nothing from disk
+    # reaches a hook that wg-quick runs as root.
+    def hub_host_key
+      path = self.class.ssh_host_key_pub_path
+      raw = File.read(path).to_s.lines.first.to_s.strip
+      m = SSH_HOST_KEY.match(raw)
+      raise ArgumentError, "hub SSH host key #{path} is missing or malformed" unless m
+      "ssh-ed25519 #{m[1]}"
+    rescue Errno::ENOENT, Errno::EACCES
+      raise ArgumentError, "hub SSH host key #{path} is missing or unreadable"
     end
 
     def ssh_guard_hook
@@ -612,13 +637,14 @@ module Naaf
         'time per machine, take the other one down first" >&2; exit 1 ;; esac'
     end
 
-    def ssh_preup_hook(user:, host:, ws_port:)
+    def ssh_preup_hook(user:, host:, ws_port:, host_key:)
       argv = [
         "nohup", "ssh", "-N", "-T",
         "-o", "BatchMode=yes",
         "-o", "IdentitiesOnly=yes",
         "-o", "ExitOnForwardFailure=yes",
-        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "HostKeyAlgorithms=ssh-ed25519",
         "-o", "UserKnownHostsFile=#{SSH_KNOWN_HOSTS}",
         "-o", "ServerAliveInterval=25",
         "-i", SSH_IDENTITY,
@@ -626,7 +652,16 @@ module Naaf
         "-p", "22",
         "#{user}@#{host}"
       ]
-      "umask 077; #{argv.join(" ")} >#{SSH_LOGFILE} 2>&1 & echo $! >#{SSH_PIDFILE}"
+      # Pin the hub key every up. /var/run is tmpfs on Linux, so a known_hosts
+      # written once would vanish on reboot and the next up would have nothing
+      # to check against. The pin lives in the config; PreUp only materialises
+      # it. Both the bare host and [host]:22 are written: OpenSSH looks up the
+      # hashed or plain name, and a non-default port form is what it stores
+      # when the port is explicit.
+      known = "#{host} #{host_key}"
+      known_port = "[#{host}]:22 #{host_key}"
+      "umask 077; printf '%s\\n' '#{known}' '#{known_port}' >#{SSH_KNOWN_HOSTS}; " \
+        "#{argv.join(" ")} >#{SSH_LOGFILE} 2>&1 & echo $! >#{SSH_PIDFILE}"
     end
 
     def ssh_postdown_hook

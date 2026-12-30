@@ -123,8 +123,27 @@ ensure
   saved&.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
 end
 
+# A fixture hub host key. The suite must not depend on the machine having
+# /etc/ssh/ssh_host_ed25519_key.pub.
+SSH_HOST_PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT fixture-hub"
+
+def with_host_key_file(contents = SSH_HOST_PUB)
+  Dir.mktmpdir("naaf-hostkey-") do |dir|
+    path = File.join(dir, "ssh_host_ed25519_key.pub")
+    File.write(path, "#{contents}\n") unless contents.nil?
+    prev = Naaf::ConfigBuilder.ssh_host_key_pub_path
+    Naaf::ConfigBuilder.ssh_host_key_pub_path = path
+    yield path
+  ensure
+    Naaf::ConfigBuilder.ssh_host_key_pub_path = prev
+  end
+end
+
 # SSH flavors need both flags. wstunnel is the inner transport; without it
-# ConfigBuilder refuses to render.
+# ConfigBuilder refuses to render. Also pins a fixture hub host key so a
+# download does not depend on the test machine's sshd.
 def with_sshtunnel(overrides = {})
-  with_wstunnel({"NAAF_SSHTUNNEL_ENABLED" => "1"}.merge(overrides)) { yield }
+  with_wstunnel({"NAAF_SSHTUNNEL_ENABLED" => "1"}.merge(overrides)) do
+    with_host_key_file { yield }
+  end
 end

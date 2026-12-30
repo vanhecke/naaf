@@ -163,8 +163,15 @@ wg-quick runs as root, so a key in `~/.ssh` is invisible to the hook.
 
 Revoking is: clear the field on the client page, or disable or delete the
 client. `AuthorizedKeysCommand` reads the database on every login, so the
-next SSH attempt fails. SQLite stays the source of truth; there is no
+**next** SSH attempt fails. SQLite stays the source of truth; there is no
 `authorized_keys` file to edit.
+
+Revoking a key does **not** kill an SSH session that is already established.
+sshd authenticated that session when it started; removing the key only
+stops a new login. Disabling the client removes its WireGuard peer on the
+next apply, and that is what actually cuts tunnel traffic. A lost laptop
+should be disabled (or deleted) as well as having the interface taken down
+if you still control it.
 
 ### 3.3 wg-quick(8) only — there is no QR
 
@@ -186,7 +193,7 @@ Address = 10.8.0.2/32
 DNS = 10.8.0.1
 MTU = 1280
 PreUp = … guards: ssh, wstunnel, identity file, no live tunnel …
-PreUp = umask 077; nohup ssh -N -T -o BatchMode=yes … -L 127.0.0.1:18443:127.0.0.1:443 -p 22 naaf-tunnel@vpn.example.com >…
+PreUp = umask 077; printf … pinned host key … >known_hosts; nohup ssh -N -T -o StrictHostKeyChecking=yes … naaf-tunnel@vpn.example.com >…
 PreUp = umask 077; nohup wstunnel client -P <prefix> --tls-sni-override vpn.example.com -L 'udp://127.0.0.1:51820:…' wss://127.0.0.1:18443 >…
 PostDown = … reap wstunnel …
 PostDown = … reap ssh …
@@ -211,11 +218,36 @@ The SSH hook uses:
 - `BatchMode=yes` — fail rather than prompt
 - `IdentitiesOnly=yes` and `-i /etc/wireguard/naaf-sshtunnel`
 - `ExitOnForwardFailure=yes` — a refused forward is a failed `PreUp`
-- `StrictHostKeyChecking=accept-new` with a dedicated known-hosts file
+- `StrictHostKeyChecking=yes` and `HostKeyAlgorithms=ssh-ed25519`
+- a dedicated known-hosts file, rewritten on every `up` from the pin in the config
 - `ServerAliveInterval=25` so a quiet tunnel is not dropped by a middlebox
 
 The local forward is pinned to `127.0.0.1`. A bind on `0.0.0.0` would make
 the laptop an open relay into the hub.
+
+### 3.4a Host key pinning
+
+The ssh flavors do **not** use trust-on-first-use. These configs exist for
+hostile networks; accepting whatever key answers on first connect, and
+again after every reboot (`/var/run` is tmpfs on Linux), would pin the
+attacker.
+
+At render time the hub reads its own ed25519 host public key from
+`/etc/ssh/ssh_host_ed25519_key.pub`. That file is world-readable, so the
+`naaf` user can read it. The type and blob are embedded in the `PreUp`
+that starts ssh. That hook writes two `known_hosts` lines — the endpoint
+host, and `[host]:22` — into `/var/run/naaf-sshtunnel-known_hosts` with
+`umask 077`, then runs ssh with `StrictHostKeyChecking=yes`.
+
+If the host key file cannot be read at render time, the download is a
+**500** with the message in `journalctl -u naaf`. There is no fallback to
+TOFU.
+
+**Rotating the hub host key is a fleet-wide reissue of every ssh config.**
+The pin is baked into the file the client downloaded. After
+`ssh-keygen -A` or a restore onto a new box that minted new host keys,
+every `split-ssh` / `split-ssh-nodns` client must download again. Plain
+`split` and the `ws` flavors are unaffected.
 
 ### 3.5 Guards, pidfiles, one tunnel at a time
 
@@ -332,10 +364,12 @@ sudo wg-quick down ./laptop-ssh.conf
 - **One tunnel at a time per machine**, and a ws config counts. §3.5.
 - **An extra route that covers the server's public IP, or any `/0`, makes
   the ssh config refuse to render.** §5.
-- **Disabling or deleting the client revokes SSH immediately.** The next
-  login finds no key. An already-open forward stays up until the client
-  drops it — take the interface down on a lost laptop as well as disabling
-  the row.
+- **Revoking a key does not kill an established SSH session.** The next
+  login fails. Disabling the client removes its WireGuard peer, which is
+  what cuts traffic. §3.2.
+- **Rotating the hub SSH host key reissues every ssh config.** §3.4a.
+- **A missing `/etc/ssh/ssh_host_ed25519_key.pub` makes the ssh download a
+  500.** There is no TOFU fallback.
 - **This feature never opens a port and never writes `/etc/nftables.conf`.**
   If tcp/22 is unreachable, the problem is the same SSH path root already
   uses.
