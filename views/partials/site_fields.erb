@@ -1,0 +1,43 @@
+<%# The connection fields, shared by "add site" and a site's edit form. `site`
+    is nil when adding. %>
+<% ep_host, _, ep_port = site ? site[:endpoint].rpartition(":") : ["", nil, "51820"] %>
+<div class="naaf-row">
+  <label class="nf-field">
+    <span class="nf-field__label">Name</span>
+    <input class="nf-input" type="text" name="name" value="<%= h(site ? site[:name] : "") %>" placeholder="unifi" required>
+  </label>
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Remote public key</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="pubkey" value="<%= h(site ? site[:pubkey] : "") %>"
+           placeholder="WireGuard public key of the remote server" required autocomplete="off">
+  </label>
+</div>
+<div class="naaf-row">
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Endpoint host</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="endpoint_host" value="<%= h(ep_host) %>"
+           placeholder="unifi.example.com or 203.0.113.9" required>
+  </label>
+  <label class="nf-field naaf-narrow">
+    <span class="nf-field__label">Port</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="number" name="endpoint_port" value="<%= h(ep_port) %>" min="1" max="65535" required>
+  </label>
+  <label class="nf-field naaf-narrow">
+    <span class="nf-field__label">Keepalive</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="number" name="keepalive" value="<%= site ? site[:keepalive] : 25 %>" min="1" max="65535">
+  </label>
+</div>
+<div class="naaf-row">
+  <label class="nf-field">
+    <span class="nf-field__label">Hub address on the site (optional)</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="address" value="<%= h(site ? site[:address].to_s : "") %>" placeholder="192.168.2.2">
+  </label>
+  <label class="nf-field naaf-wide">
+    <span class="nf-field__label">Preshared key (optional<%= site ? "; blank clears it" : "" %>)</span>
+    <input class="nf-input nf-mono nf-mono--ink" type="text" name="psk" value="<%= h(site ? site[:psk].to_s : "") %>" autocomplete="off">
+  </label>
+</div>
+<label class="nf-check">
+  <input type="checkbox" name="masquerade"<% if site && site[:masquerade] %> checked<% end %>>
+  Masquerade traffic to this site (only if the remote's AllowedIPs is the hub's assigned /32)
+</label>

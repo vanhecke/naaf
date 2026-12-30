@@ -1,0 +1,88 @@
+<section class="nf-box nf-box--plain" id="check">
+  <h1 class="nf-box__title">check a path</h1>
+  <div class="nf-box__body">
+    <p class="naaf-intro">
+      Walks a packet through the same rules the renderers emit: client
+      <span class="nf-mono nf-mono--ink">AllowedIPs</span>, cryptokey routing, the proto-158 routes and the
+      <span class="nf-mono nf-mono--ink">inet naaf</span> forward chain, and reports which line decided it.
+    </p>
+    <div class="naaf-after">
+      <%= render("partials/check", locals: {id: "tools", src: nil, settings: @settings, clients: @clients,
+                                            report: @report, error: @flow_error}) %>
+    </div>
+  </div>
+</section>
+
+<% if Naaf::Diagnostics.enabled? %>
+  <section class="nf-box nf-box--plain" id="reach">
+    <h2 class="nf-box__title">reach out from the hub</h2>
+    <div class="nf-box__body naaf-stack">
+      <p class="naaf-intro">
+        The first steps of <span class="nf-mono nf-mono--ink">docs/TROUBLESHOOTING.md</span>, run from this box as the
+        <span class="nf-mono nf-mono--ink">naaf</span> user. They put real packets on the wire, so they answer a
+        different question from the path checker: what the kernel does, not what
+        the configuration says it should.
+      </p>
+      <div class="naaf-grid2">
+        <form method="post" action="/troubleshoot/ping" class="naaf-form"
+              hx-post="/troubleshoot/ping" hx-target="#diag-result" hx-swap="innerHTML"
+              hx-disabled-elt="find button">
+          <%= csrf_tag("/troubleshoot/ping") %>
+          <label class="nf-field">
+            <span class="nf-field__label">Ping</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="host" placeholder="192.168.1.1" required>
+            <span class="nf-field__hint">Three echoes, 8-second deadline.</span>
+          </label>
+          <div class="nf-btnrow"><button class="nf-btn" type="submit">Ping</button><span class="naaf-busy">running…</span></div>
+        </form>
+        <form method="post" action="/troubleshoot/traceroute" class="naaf-form"
+              hx-post="/troubleshoot/traceroute" hx-target="#diag-result" hx-swap="innerHTML"
+              hx-disabled-elt="find button">
+          <%= csrf_tag("/troubleshoot/traceroute") %>
+          <label class="nf-field">
+            <span class="nf-field__label">Traceroute</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="host" placeholder="1.1.1.1" required>
+            <span class="nf-field__hint">One probe per hop, 12 hops.</span>
+          </label>
+          <div class="nf-btnrow"><button class="nf-btn" type="submit">Trace</button><span class="naaf-busy">running…</span></div>
+        </form>
+      </div>
+      <form method="post" action="/troubleshoot/curl" class="naaf-form"
+            hx-post="/troubleshoot/curl" hx-target="#diag-result" hx-swap="innerHTML"
+            hx-disabled-elt="find button">
+        <%= csrf_tag("/troubleshoot/curl") %>
+        <div class="naaf-row">
+          <label class="nf-field naaf-wide">
+            <span class="nf-field__label">Curl host</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="host" placeholder="192.168.1.10" required>
+          </label>
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Scheme</span>
+            <span class="nf-select"><select name="scheme">
+              <option value="tcp">tcp</option>
+              <option value="http">http</option>
+              <option value="https">https</option>
+            </select></span>
+          </label>
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="port" min="1" max="65535" placeholder="443">
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">Path</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="path" placeholder="/">
+          </label>
+        </div>
+        <label class="nf-check"><input type="checkbox" name="insecure"> Skip TLS verification (https only)</label>
+        <p class="nf-field__hint"><span class="nf-mono nf-mono--ink">tcp</span> is a bare connect: use it to ask whether a port answers at all.</p>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Request</button><span class="naaf-busy">running…</span></div>
+      </form>
+      <div id="diag-result">
+        <%= render("troubleshoot/output",
+                   locals: {tool: @diag_tool, result: @diag_result, error: @diag_error}) %>
+      </div>
+    </div>
+  </section>
+<% else %>
+  <div class="nf-notice nf-notice--info"><span>Ping, traceroute and curl are off on this box (<span class="nf-mono nf-mono--ink">NAAF_DIAG_ENABLED=0</span>).</span></div>
+<% end %>

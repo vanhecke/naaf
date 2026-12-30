@@ -1,0 +1,52 @@
+<%# The path checker. Posted from the access page, the tools page and a
+    client's own page; it always asks GET /troubleshoot/flow, which answers the
+    whole tools page without htmx and the bare verdict with it. `src` is a
+    preset source address (a client page) or nil (pick or type one). %>
+<% target = "flow-result-#{id}" %>
+<form method="get" action="/troubleshoot/flow" class="naaf-form"
+      hx-get="/troubleshoot/flow" hx-target="#<%= target %>" hx-swap="innerHTML"
+      hx-disabled-elt="find button">
+  <div class="naaf-row">
+    <% if src %>
+      <input type="hidden" name="src" value="<%= h(src) %>">
+    <% else %>
+      <label class="nf-field">
+        <span class="nf-field__label">From</span>
+        <input class="nf-input nf-mono nf-mono--ink" type="text" name="src" list="flow-src-<%= id %>"
+               value="<%= h(request.params["src"].to_s) %>"
+               placeholder="<%= h(settings[:server_ip].to_s.sub(/\.1\z/, ".2")) %>" required>
+        <datalist id="flow-src-<%= id %>">
+          <% clients.each do |c| %>
+            <option value="<%= h(c[:wg_ip]) %>"><%= h(c[:name]) %></option>
+          <% end %>
+        </datalist>
+      </label>
+    <% end %>
+    <label class="nf-field">
+      <span class="nf-field__label">To</span>
+      <input class="nf-input nf-mono nf-mono--ink" type="text" name="dst"
+             value="<%= h(request.params["dst"].to_s) %>" placeholder="192.168.1.10" required>
+    </label>
+    <label class="nf-field naaf-narrow">
+      <span class="nf-field__label">Protocol</span>
+      <span class="nf-select"><select name="proto">
+        <% Naaf::App::FLOW_PROTOS.each do |proto| %>
+          <option value="<%= proto %>"<%= " selected" if request.params["proto"] == proto %>><%= proto %></option>
+        <% end %>
+      </select></span>
+    </label>
+    <label class="nf-field naaf-narrow">
+      <span class="nf-field__label">Port</span>
+      <input class="nf-input nf-mono nf-mono--ink" type="number" name="dport" min="1" max="65535"
+             value="<%= h(request.params["dport"].to_s) %>" placeholder="443">
+    </label>
+    <div class="nf-btnrow">
+      <button class="nf-btn nf-btn--primary" type="submit">Check</button>
+      <span class="naaf-busy">working…</span>
+    </div>
+  </div>
+  <p class="nf-field__hint">Walks the rules naaf renders and names the line that decides. It sends no packet. Port is ignored for ICMP.</p>
+</form>
+<div id="<%= target %>" class="naaf-after">
+  <%= render("troubleshoot/flow", locals: {report: report, error: error}) %>
+</div>

@@ -1,0 +1,178 @@
+<% site = @site %>
+<% word, tone = peer_state(site, installed: !@networks.empty?) %>
+<% dns = @forwarders.first %>
+
+<p class="naaf-crumb"><a href="/sites">sites</a> &rsaquo; <%= h(site[:name]) %></p>
+
+<% if @networks.empty? %>
+  <div class="nf-notice nf-notice--warn"><span><b>Not installed.</b> A site with no networks is not a kernel peer: WireGuard refuses an empty AllowedIPs. Add the network behind it below.</span></div>
+<% end %>
+
+<section class="nf-box nf-box--plain">
+  <h1 class="nf-box__title"><%= h(site[:name]) %> <span class="nf-label nf-label--<%= tone %>"><%= word %></span></h1>
+  <div class="nf-box__body">
+    <dl class="nf-stats">
+      <dt>Endpoint</dt><dd class="nf-mono nf-mono--ink"><%= h(site[:endpoint]) %></dd>
+      <% if site[:observed_endpoint] %>
+        <dt>Seen at</dt><dd class="nf-mono nf-mono--ink"><%= h(site[:observed_endpoint]) %></dd>
+      <% end %>
+      <dt>Handshake</dt><dd><%= fmt.ago(site[:last_handshake_at]) %></dd>
+      <dt>Keepalive</dt><dd><%= site[:keepalive] %>s</dd>
+      <dt>Hub address</dt><dd class="nf-mono nf-mono--ink"><%= h(fmt.dash(site[:address])) %></dd>
+      <dt>Masquerade</dt><dd><%= site[:masquerade] ? "on" : "off" %></dd>
+      <dt>Remote key</dt><dd class="nf-mono naaf-keyline"><%= h(site[:pubkey]) %></dd>
+    </dl>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="remote">
+  <h2 class="nf-box__title">on the remote side</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      Add this hub on the remote server as a peer with these values. Do not reuse
+      a laptop's client config: that key is a different identity.
+    </p>
+    <div class="nf-config">
+      <div class="nf-config__bar"><span>peer for the <%= h(site[:name]) %> server</span></div>
+<pre>[Peer]
+PublicKey = <%= h(@settings[:server_pubkey]) %>
+AllowedIPs = <%= h(@settings[:wg_subnet]) %><%= site[:address] ? ", #{h(site[:address])}/32" : "" %></pre>
+    </div>
+    <p class="nf-small">
+      Leave masquerade off unless the remote will only accept its assigned /32.
+      Masquerade hides client addresses behind the hub and stops hosts on the site
+      from opening connections back.
+    </p>
+  </div>
+</section>
+
+<div class="naaf-grid2">
+  <section class="nf-box nf-box--plain" id="networks">
+    <h2 class="nf-box__title">networks behind it</h2>
+    <div class="nf-box__body naaf-stack">
+      <% if @networks.empty? %>
+        <p class="naaf-empty">None yet.</p>
+      <% else %>
+        <table class="nf-table">
+          <tbody>
+            <% @networks.each do |n| %>
+              <tr>
+                <td class="nf-mono nf-mono--ink"><%= h(n[:cidr]) %></td>
+                <td class="nf-actions">
+                  <form method="post" action="/sites/<%= site[:id] %>/networks/<%= n[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/sites/#{site[:id]}/networks/#{n[:id]}/delete") %>
+                    <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+      <form method="post" action="/sites/<%= site[:id] %>/networks" class="naaf-form">
+        <%= csrf_tag("/sites/#{site[:id]}/networks") %>
+        <div class="naaf-row">
+          <label class="nf-field">
+            <span class="nf-field__label">Network</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="cidr" placeholder="192.168.1.0/24" required>
+          </label>
+          <div class="nf-btnrow"><button class="nf-btn" type="submit">Add network</button></div>
+        </div>
+      </form>
+      <p class="nf-small">Added to every split-tunnel client's routes.</p>
+    </div>
+  </section>
+
+  <section class="nf-box nf-box--plain" id="site-dns">
+    <h2 class="nf-box__title">dns through this site</h2>
+    <div class="nf-box__body naaf-stack">
+      <% if @forwarders.empty? %>
+        <p class="naaf-empty">No domains forwarded here.</p>
+      <% else %>
+        <p class="nf-small">
+          Forwarded to <span class="nf-mono nf-mono--ink"><%= h(dns[:server]) %><%= (dns[:port] == 53) ? "" : ":#{dns[:port]}" %></span>
+          <% unless site[:enabled] %><span class="nf-label nf-label--warn">NOT ACTIVE WHILE DISABLED</span><% end %>
+        </p>
+        <table class="nf-table">
+          <tbody>
+            <% @forwarders.each do |f| %>
+              <tr>
+                <td class="nf-mono nf-mono--ink">*.<%= h(f[:suffix]) %></td>
+                <td class="nf-actions">
+                  <form method="post" action="/sites/<%= site[:id] %>/forwarders/<%= f[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/sites/#{site[:id]}/forwarders/#{f[:id]}/delete") %>
+                    <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+      <form method="post" action="/sites/<%= site[:id] %>/dns" class="naaf-form">
+        <%= csrf_tag("/sites/#{site[:id]}/dns") %>
+        <div class="naaf-row">
+          <label class="nf-field">
+            <span class="nf-field__label">Resolver</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="dns_server"
+                   value="<%= h(dns ? dns[:server] : "") %>" placeholder="192.168.1.1">
+          </label>
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="dns_port" value="<%= dns ? dns[:port] : 53 %>" min="1" max="65535">
+          </label>
+        </div>
+        <label class="nf-field">
+          <span class="nf-field__label">Add domains (one per line)</span>
+          <textarea class="nf-textarea nf-mono nf-mono--ink" name="dns_domains" rows="2" placeholder="corp.example"></textarea>
+        </label>
+        <p class="nf-field__hint">
+          The resolver must sit inside one of this site's networks. The hub sends
+          the query from <span class="nf-mono nf-mono--ink"><%= h(@settings[:server_ip]) %></span>, so the remote has
+          to list <span class="nf-mono nf-mono--ink"><%= h(@settings[:wg_subnet]) %></span> in its AllowedIPs, or
+          masquerade has to be on.
+        </p>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Save DNS</button></div>
+      </form>
+    </div>
+  </section>
+</div>
+
+<section class="nf-box nf-box--plain" id="connection">
+  <h2 class="nf-box__title">edit the connection</h2>
+  <div class="nf-box__body">
+    <details class="naaf-more">
+      <summary>Change name, key, endpoint, address or masquerade</summary>
+      <form method="post" action="/sites/<%= site[:id] %>" class="naaf-form">
+        <%= csrf_tag("/sites/#{site[:id]}") %>
+        <%= render("partials/site_fields", locals: {site: site}) %>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Save</button></div>
+      </form>
+    </details>
+  </div>
+</section>
+
+<section class="nf-danger">
+  <div class="nf-hazard"><span>DANGER ZONE</span></div>
+  <div class="nf-danger__row">
+    <% if site[:enabled] %>
+      <p><b>Disable <%= h(site[:name]) %>.</b> Drops the peer, its routes and its DNS forwarding until you enable it.</p>
+    <% else %>
+      <p><b>Enable <%= h(site[:name]) %>.</b> Puts the peer, its routes and its DNS forwarding back.</p>
+    <% end %>
+    <form method="post" action="/sites/<%= site[:id] %>/toggle" class="naaf-inline">
+      <%= csrf_tag("/sites/#{site[:id]}/toggle") %>
+      <button class="nf-btn" type="submit"><%= site[:enabled] ? "Disable" : "Enable" %></button>
+    </form>
+  </div>
+  <div class="nf-danger__row">
+    <p><b>Delete <%= h(site[:name]) %>.</b> Removes the site, <%= @networks.size %> network<%= "s" if @networks.size != 1 %> and <%= @forwarders.size %> DNS forwarder<%= "s" if @forwarders.size != 1 %>.</p>
+    <details class="naaf-confirm">
+      <summary class="nf-btn nf-btn--danger">Delete site</summary>
+      <form method="post" action="/sites/<%= site[:id] %>/delete">
+        <%= csrf_tag("/sites/#{site[:id]}/delete") %>
+        <button class="nf-btn nf-btn--danger" type="submit">Yes, delete <%= h(site[:name]) %></button>
+      </form>
+    </details>
+  </div>
+</section>

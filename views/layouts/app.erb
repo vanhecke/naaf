@@ -3,57 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Naaf — WireGuard control plane</title>
-  <link rel="stylesheet" href="/bulma.min.css">
+  <title><%= @title ? "#{h(@title)} · naaf" : "naaf" %></title>
+  <link rel="stylesheet" href="/naaf-ds.css">
   <link rel="stylesheet" href="/naaf.css">
   <%# Core first, extension second, both deferred. Never async: that discards
       ordering and the extension would run before htmx.defineExtension exists. %>
   <script src="/htmx.min.js" defer></script>
   <script src="/htmx-ext-sse.min.js" defer></script>
 </head>
-<body>
-  <nav class="navbar is-dark" role="navigation" aria-label="main navigation">
-    <div class="navbar-brand">
-      <a class="navbar-item has-text-weight-bold" href="/">Naaf</a>
+<body class="nf-page">
+<div class="nf-wallpaper">
+<div class="nf-frame">
+  <% admin = session["admin"] %>
+  <% if admin %>
+    <% hub = shell_hub %>
+  <% end %>
+  <header class="nf-banner">
+    <div>
+      <p class="nf-banner__name naaf-banner-title">naaf</p>
+      <p class="nf-banner__tagline"><%= admin ? h(hub[:endpoint_host]) : "WireGuard hub" %> &middot; WireGuard hub</p>
     </div>
-    <div class="navbar-menu is-active">
-      <% if session["admin"] %>
-        <div class="navbar-start">
-          <a class="navbar-item" href="/">Dashboard</a>
-          <a class="navbar-item" href="/clients">Clients</a>
-          <a class="navbar-item" href="/exposed-ports">Exposed ports</a>
-          <a class="navbar-item" href="/port-forwards">Port forwards</a>
-          <a class="navbar-item" href="/sites">Sites</a>
-          <a class="navbar-item" href="/exit">Internet exit</a>
-          <a class="navbar-item" href="/extra-routes">Routes</a>
-          <a class="navbar-item" href="/dns-records">DNS</a>
-          <a class="navbar-item" href="/troubleshoot">Troubleshoot</a>
-          <a class="navbar-item" href="/settings">Settings</a>
-        </div>
-      <% end %>
-      <div class="navbar-end">
-        <% if session["admin"] %>
-          <div class="navbar-item">
-            <form method="post" action="/apply">
-              <%= csrf_tag("/apply") %>
-              <button class="button is-small is-link" type="submit">Re-apply state</button>
-            </form>
-          </div>
+    <% if admin %>
+      <div class="nf-banner__status naaf-banner-status">
+        <b><%= hub[:online] %>/<%= hub[:enabled] %></b> online<br>
+        <% if hub[:failing] %>
+          <a href="/settings#apply-state">APPLY FAILING</a>
+        <% else %>
+          applied <%= fmt.ago(hub[:apply_at]) %>
         <% end %>
       </div>
-    </div>
-  </nav>
+    <% end %>
+  </header>
 
-  <section class="section">
-    <div class="container">
-      <% if flash["error"] %>
-        <div class="notification is-danger"><%= flash["error"] %></div>
+  <% if admin %>
+    <%# Whitespace between the links is what lets the bar wrap on a phone: with
+        none, eight items are one unbreakable line. %>
+    <nav class="nf-nav" aria-label="sections">
+      <% NAV.each_with_index do |(key, href), i| %>
+        <% if i.positive? %><span class="nf-nav__sep" aria-hidden="true">::</span><% end %>
+        <a href="<%= href %>"<%= %( aria-current="page") if @nav == key %>><%= key %></a>
       <% end %>
-      <% if flash["notice"] %>
-        <div class="notification is-success"><%= flash["notice"] %></div>
+    </nav>
+  <% end %>
+
+  <% if admin %>
+    <div class="nf-cols">
+      <aside class="nf-side naaf-side">
+        <section class="nf-box">
+          <h2 class="nf-box__title">hub</h2>
+          <div class="nf-box__body">
+            <dl class="nf-stats nf-stats--stacked">
+              <dt>Endpoint</dt>
+              <dd class="nf-mono nf-mono--ink"><%= h(hub[:endpoint]) %></dd>
+              <dt>Network</dt>
+              <dd class="nf-mono nf-mono--ink"><%= h(hub[:subnet]) %></dd>
+              <dt>Gateway</dt>
+              <dd class="nf-mono nf-mono--ink"><%= h(hub[:server_ip]) %></dd>
+              <dt>Online</dt>
+              <dd><b><%= hub[:online] %></b> of <%= hub[:enabled] %> clients<% if hub[:sites_total].to_i.positive? %>, <b><%= hub[:sites_online] %></b> of <%= hub[:sites_enabled] %> sites<% end %></dd>
+              <dt>State</dt>
+              <dd>
+                <% if hub[:failing] %>
+                  <span class="nf-label nf-label--down">APPLY FAILING</span>
+                <% else %>
+                  <span class="nf-label nf-label--ok">APPLIED</span> <%= fmt.ago(hub[:apply_at]) %>
+                <% end %>
+                <% if hub[:drift].to_i.positive? %>
+                  <br><span class="nf-label nf-label--warn">DRIFT</span> <%= hub[:drift] %> peers
+                <% end %>
+              </dd>
+            </dl>
+            <form method="post" action="/apply" class="naaf-after">
+              <%= csrf_tag("/apply") %>
+              <input type="hidden" name="return_to" value="<%= h(request.path) %>">
+              <button class="nf-btn nf-btn--sm" type="submit">Re-apply state</button>
+            </form>
+          </div>
+        </section>
+        <% if @quick && !@quick.empty? %>
+          <section class="nf-box">
+            <h2 class="nf-box__title">quick links</h2>
+            <div class="nf-box__body">
+              <ul class="nf-linklist">
+                <% @quick.each do |label, href| %>
+                  <li><a href="<%= h(href) %>"><%= h(label) %></a></li>
+                <% end %>
+              </ul>
+            </div>
+          </section>
+        <% end %>
+      </aside>
+      <main class="naaf-main">
+        <% if flash["error"] %>
+          <div class="nf-notice nf-notice--error" role="alert"><span><%= h(flash["error"]) %></span></div>
+        <% end %>
+        <% if flash["notice"] %>
+          <div class="nf-notice nf-notice--ok" role="status"><span><%= h(flash["notice"]) %></span></div>
+        <% end %>
+        <%= yield %>
+      </main>
+    </div>
+  <% else %>
+    <main class="naaf-main naaf-login">
+      <% if flash["error"] %>
+        <div class="nf-notice nf-notice--error" role="alert"><span><%= h(flash["error"]) %></span></div>
       <% end %>
       <%= yield %>
-    </div>
-  </section>
+    </main>
+  <% end %>
+
+  <footer class="nf-footer">naaf &middot; WireGuard control plane</footer>
+</div>
+</div>
 </body>
 </html>

@@ -28,7 +28,7 @@ to the same address.
 Without an internet exit, destinations see the VPS WAN IP.
 
 With an internet exit enabled, proxy traffic follows `wg-exit` (uid-scoped
-`ip rule`s). SSH, ACME, Litestream, Troubleshoot ping/curl, and the WARP
+`ip rule`s). SSH, ACME, Litestream, Tools ping/curl, and the WARP
 handshake stay on the VPS WAN — they are not the `naaf-proxy` uid.
 
 ## Disable

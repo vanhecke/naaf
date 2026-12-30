@@ -1,6 +1,6 @@
 # A VPN client as the internet exit
 
-The internet exit (`/exit`, `plan/exit.md`) is usually WARP. It can also be one
+The internet exit (`/routing#exit`, `plan/exit.md`) is usually WARP. It can also be one
 of this box's own clients — a machine at home — so full-tunnel clients leave
 from that machine's connection instead of the VPS.
 
@@ -16,7 +16,7 @@ No port forward at home, no NAT traversal — the client's own split tunnel
 already holds the path open. Policy rules, table 159, the MSS clamp, the
 port-forward mark and the SOCKS proxy all behave exactly as with WARP.
 
-The `/exit` form refuses what cannot work: the hub's own address, an address
+The exit form on `/routing` refuses what cannot work: the hub's own address, an address
 no enabled client has, and an MTU that does not fit inside wg0 after the outer
 WireGuard header (wg0 MTU − 60, so 1360 on a default box; 1280 is fine). The
 client carrying the exit cannot be deleted, nor disabled while the exit is
@@ -26,7 +26,7 @@ enabled — IPAM would hand its address to another machine.
 
 - **When that machine sleeps or goes offline, every full-tunnel client loses
   internet.** No fallback, on purpose (`plan/exit.md`, decision 6). Disable the
-  exit on `/exit` to restore WAN masquerade. On a Mac: `pmset -c sleep 0`, and
+  exit on `/routing#exit` to restore WAN masquerade. On a Mac: `pmset -c sleep 0`, and
   a closed lid still sleeps unless it is in clamshell mode with a display.
 - **That machine must stay split.** With a full config its own internet would
   enter the hub, leave through `wg-exit`, and come straight back to it.
@@ -68,10 +68,10 @@ needs an interface of its own.
 ```sh
 brew install wireguard-tools        # wg, wg-quick, wireguard-go, bash 5
 priv=$(wg genkey)
-echo "$priv" | wg pubkey            # the "Peer public key" for /exit
+echo "$priv" | wg pubkey            # the "Peer public key" for the exit form
 ```
 
-On the hub, `/exit` → **Add manually** (delete an existing exit first):
+On the hub, `/routing` → **add manually** (delete an existing exit first):
 
 | Field | Value |
 |---|---|
@@ -100,7 +100,7 @@ PostDown = pfctl -X "$(cat /var/run/naaf-exit.pftoken)"; rm -f /var/run/naaf-exi
 PostDown = sysctl -w net.inet.ip.forwarding=0
 
 [Peer]
-# the hub's exit public key, from the /exit flash
+# the hub's exit public key, from the exit flash on /routing
 PublicKey = <hub exit public key>
 AllowedIPs = 10.99.0.2/32
 ```
@@ -201,7 +201,7 @@ tail /var/log/naaf-exit.log
 
 Keepalive is 25 s and WireGuard re-handshakes every two minutes while it
 carries traffic, so a `wg-exit` handshake older than about three minutes means
-the exit is down. `/exit` shows the same handshake, from `poll!`. Nothing
+the exit is down. `/routing` shows the same handshake, from `poll!`. Nothing
 alerts: an exit that died overnight looks fine until a full-tunnel client
 notices.
 

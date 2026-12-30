@@ -98,9 +98,10 @@ default-deny, the egress masquerade, every DNAT — down with it, and
 `Reconciler#apply!` at startup, so restarting the app is the re-apply. An
 unchanged deploy skips all of this and never flushes.
 
-Once it is up, `/clients` grows two more buttons — `split·ws` and
-`split·ws·nodns` — beside the existing three. If you see a red **"wstunnel is
-enabled but not provisioned"** banner there, the flag is set but no path prefix
+Once it is up, a client's page (`/clients/<id>`) grows two more downloads —
+**Split over wstunnel** and **Split over wstunnel, no DNS** — beside the
+existing three. If you see a red **"wstunnel is enabled but not provisioned"**
+banner on `/clients` or that client page, the flag is set but no path prefix
 has reached the running app: run `./deploy.sh --step 65-wstunnel`, which writes
 `/etc/naaf/wstunnel.env` and restarts naaf.
 
@@ -183,8 +184,7 @@ you need the GUI.
 anything else; wireguard-android does the same. `PreUp` is one. So the iOS and
 Android apps do not ignore these lines, they reject the whole file — which is why
 `GET /clients/:id/qr/split-ws` returns **404 even when the transport is enabled**,
-and why the QR button on `/clients` stays where it was, outside the flavor loop
-and always pointing at plain `split`.
+and why the client page offers QR only for `split`, `split-nodns`, and `full`.
 
 On macOS the CLI is a separate install from the App Store app
 (`brew install wireguard-tools wstunnel`), and wg-quick runs hooks **as root**, so
@@ -345,7 +345,7 @@ The contract, in full:
   and `%I` exists only on macOS — neither is stable, so neither appears anywhere
   in a hook. The consequence is real: **one ws tunnel at a time per machine.**
   Two of them would fight over both the pidfile and `127.0.0.1:51820`.
-- **The second `up` is refused, loudly, by the guard hook.** `/clients` hands
+- **The second `up` is refused, loudly, by the guard hook.** The client page hands
   every client both a `-ws.conf` and a `-wsnd.conf`, so having two on disk is the
   normal state and bringing the second one up is an easy mistake. It now fails
   with *"a naaf wstunnel relay is already running (pid N) — one ws config at a
@@ -667,9 +667,10 @@ server as `/var/root`). The full list of refusals, all of them `ArgumentError` �
 **500 `Internal error`**, message in `journalctl -u naaf`:
 
 - `NAAF_WSTUNNEL_PATH_PREFIX` unset or malformed — `65-wstunnel` has not run.
-  The buttons are offered on `NAAF_WSTUNNEL_ENABLED=1` alone, so `/clients` puts
-  the *"wstunnel is enabled but not provisioned"* banner above them for exactly
-  this state; the download is a 500 until the step has run.
+  The downloads are offered on `NAAF_WSTUNNEL_ENABLED=1` alone, so `/clients`
+  and `/clients/<id>` put the *"wstunnel is enabled but not provisioned"*
+  banner above them for exactly this state; the download is a 500 until the
+  step has run.
 - a malformed `NAAF_WSTUNNEL_SNI`, or an out-of-range `NAAF_WSTUNNEL_PORT` /
   `settings.listen_port`, or a `NAAF_WSTUNNEL_TLS_VERIFY` that is not
   `auto`/`on`/`off`.

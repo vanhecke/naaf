@@ -1,19 +1,15 @@
-<div class="columns is-centered">
-  <div class="column is-one-third">
-    <h1 class="title">Sign in</h1>
-    <form method="post" action="/login">
+<section class="nf-box nf-box--plain">
+  <h1 class="nf-box__title">sign in</h1>
+  <div class="nf-box__body">
+    <form method="post" action="/login" class="naaf-form">
       <%= csrf_tag("/login") %>
-      <div class="field">
-        <label class="label">Admin password</label>
-        <div class="control">
-          <input class="input" type="password" name="password" autofocus required>
-        </div>
-      </div>
-      <div class="field">
-        <div class="control">
-          <button class="button is-link" type="submit">Log in</button>
-        </div>
+      <label class="nf-field">
+        <span class="nf-field__label">Admin password</span>
+        <input class="nf-input" type="password" name="password" autofocus required>
+      </label>
+      <div class="nf-btnrow">
+        <button class="nf-btn nf-btn--primary" type="submit">Log in</button>
       </div>
     </form>
   </div>
-</div>
+</section>

@@ -1,0 +1,161 @@
+<section class="nf-box nf-box--plain" id="check">
+  <h1 class="nf-box__title">check a path</h1>
+  <div class="nf-box__body">
+    <%= render("partials/check", locals: {id: "access", src: nil, settings: @settings, clients: @clients,
+                                          report: nil, error: nil}) %>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="expose">
+  <h2 class="nf-box__title">from other clients: exposed services</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      Between clients everything is denied except ping, and except the ports
+      listed here. Site networks are always reachable. Each change regenerates
+      <span class="nf-mono nf-mono--ink">inet naaf</span> and applies it in one transaction.
+    </p>
+    <% if @exposed.empty? %>
+      <p class="naaf-empty">No exposed services. Client-to-client traffic is fully denied.</p>
+    <% else %>
+      <div class="nf-tablewrap">
+        <table class="nf-table">
+          <thead><tr><th>Client</th><th>VPN IP</th><th>Port</th><th>What</th><th></th></tr></thead>
+          <tbody>
+            <% @exposed.each do |row| %>
+              <% c = @by_id[row[:client_id]] %>
+              <tr>
+                <td><a href="/clients/<%= c[:id] %>"><%= h(c[:name]) %></a></td>
+                <td class="nf-mono"><%= h(c[:wg_ip]) %></td>
+                <td class="nf-mono nf-mono--ink"><%= row[:proto] %> <%= port_span(row) %></td>
+                <td class="nf-small"><%= h(row[:description].to_s) %></td>
+                <td class="nf-actions">
+                  <form method="post" action="/exposed-ports/<%= row[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/exposed-ports/#{row[:id]}/delete") %>
+                    <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+
+    <% unless @orphans.empty? %>
+      <section class="nf-box nf-box--plain naaf-warn">
+        <h3 class="nf-box__title">orphaned services</h3>
+        <div class="nf-box__body naaf-stack">
+          <p>These rows have no matching client. The foreign key should have prevented this.</p>
+          <table class="nf-table">
+            <thead><tr><th>Port</th><th>What</th><th></th></tr></thead>
+            <tbody>
+              <% @orphans.each do |row| %>
+                <tr>
+                  <td class="nf-mono nf-mono--ink"><%= row[:proto] %> <%= port_span(row) %></td>
+                  <td class="nf-small"><%= h(row[:description].to_s) %></td>
+                  <td class="nf-actions">
+                    <form method="post" action="/exposed-ports/<%= row[:id] %>/delete" class="naaf-inline">
+                      <%= csrf_tag("/exposed-ports/#{row[:id]}/delete") %>
+                      <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                    </form>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    <% end %>
+
+    <% if @clients.empty? %>
+      <p class="naaf-empty">Add a <a href="/clients#add-client">client</a> first.</p>
+    <% else %>
+      <form method="post" action="/exposed-ports" class="naaf-form">
+        <%= csrf_tag("/exposed-ports") %>
+        <div class="naaf-row">
+          <%= render("partials/client_select", locals: {clients: @clients}) %>
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Protocol</span>
+            <span class="nf-select"><select name="proto"><option value="tcp">tcp</option><option value="udp">udp</option></select></span>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">Port or range</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="text" name="port" pattern="\d{1,5}(-\d{1,5})?" placeholder="22 or 8000-8100" required>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">What</span>
+            <input class="nf-input" type="text" name="description" placeholder="ssh">
+          </label>
+        </div>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Expose</button></div>
+      </form>
+    <% end %>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="forward">
+  <h2 class="nf-box__title">from the internet: port forwards</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      Inbound DNAT from <span class="nf-mono nf-mono--ink"><%= h(@settings[:wan_interface]) %></span> to a client.
+      A forward that is off keeps its row and emits no rule.
+    </p>
+    <% if @forwards.empty? %>
+      <p class="naaf-empty">No port forwards. Nothing on the internet reaches a client.</p>
+    <% else %>
+      <div class="nf-tablewrap">
+        <table class="nf-table">
+          <thead><tr><th>Public port</th><th>To</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            <% @forwards.each do |row| %>
+              <% c = @by_id[row[:client_id]] %>
+              <tr>
+                <td class="nf-mono nf-mono--ink"><%= row[:proto] %> <%= row[:public_port] %></td>
+                <td>
+                  <% if c %><a href="/clients/<%= c[:id] %>"><%= h(c[:name]) %></a><% else %>&mdash;<% end %>
+                  <span class="nf-mono"><%= c ? h(c[:wg_ip]) : "?" %>:<%= row[:target_port] %></span>
+                </td>
+                <td><span class="nf-label nf-label--<%= row[:enabled] ? "ok" : "off" %>"><%= row[:enabled] ? "ON" : "OFF" %></span></td>
+                <td class="nf-actions">
+                  <form method="post" action="/port-forwards/<%= row[:id] %>/toggle" class="naaf-inline">
+                    <%= csrf_tag("/port-forwards/#{row[:id]}/toggle") %>
+                    <button class="nf-btn nf-btn--sm" type="submit"><%= row[:enabled] ? "Turn off" : "Turn on" %></button>
+                  </form>
+                  <form method="post" action="/port-forwards/<%= row[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/port-forwards/#{row[:id]}/delete") %>
+                    <button class="nf-btn nf-btn--sm" type="submit">Delete</button>
+                  </form>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+
+    <% if @clients.empty? %>
+      <p class="naaf-empty">Add a <a href="/clients#add-client">client</a> first.</p>
+    <% else %>
+      <form method="post" action="/port-forwards" class="naaf-form">
+        <%= csrf_tag("/port-forwards") %>
+        <div class="naaf-row">
+          <label class="nf-field naaf-narrow">
+            <span class="nf-field__label">Protocol</span>
+            <span class="nf-select"><select name="proto"><option value="tcp">tcp</option><option value="udp">udp</option></select></span>
+          </label>
+          <label class="nf-field">
+            <span class="nf-field__label">Public port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="public_port" min="1" max="65535" required>
+          </label>
+          <%= render("partials/client_select", locals: {clients: @clients}) %>
+          <label class="nf-field">
+            <span class="nf-field__label">To port</span>
+            <input class="nf-input nf-mono nf-mono--ink" type="number" name="target_port" min="1" max="65535" required>
+          </label>
+        </div>
+        <p class="nf-field__hint">The ports this box needs for itself are refused: SSH, WireGuard, and wstunnel when it is on.</p>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Forward</button></div>
+      </form>
+    <% end %>
+  </div>
+</section>

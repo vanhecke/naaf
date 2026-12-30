@@ -99,10 +99,10 @@ Provisioning runs `sshd -t` before `systemctl reload ssh` (never restart) and
 rolls the drop-in back if either step fails, so a bad file cannot lock root
 out.
 
-Once it is up, `/clients` grows two more buttons — `split·ssh` and
-`split·ssh·nodns`. Each client that should use them needs an SSH **public**
-key pasted on its detail page (`/clients/<id>`). Naaf never generates or
-stores the private key.
+Once it is up, a client's page (`/clients/<id>`) grows two more downloads —
+**Split over SSH** and **Split over SSH, no DNS**. Each client that should
+use them needs an SSH **public** key pasted on that same page. Naaf never
+generates or stores the private key.
 
 If `NAAF_SSHTUNNEL_ENABLED=1` but wstunnel is off, `/clients` shows a red
 banner and the flavors are not offered.

@@ -1,0 +1,206 @@
+<% by_id = @clients.to_h { |c| [c[:id], c] } %>
+<section class="nf-box nf-box--plain" id="routes">
+  <h1 class="nf-box__title">what split-tunnel clients send to the hub</h1>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      The <span class="nf-mono nf-mono--ink">AllowedIPs</span> of every split and split-without-DNS config. A full
+      tunnel already sends everything. Site networks are added automatically and
+      are edited on their site.
+    </p>
+    <div class="nf-tablewrap">
+      <table class="nf-table">
+        <thead><tr><th>Destination</th><th>Applies to</th><th>Comes from</th><th></th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="nf-mono nf-mono--ink"><%= h(@settings[:wg_subnet]) %></td>
+            <td>every client</td>
+            <td class="nf-small">the VPN network</td>
+            <td></td>
+          </tr>
+          <% @site_routes.each do |row| %>
+            <tr>
+              <td class="nf-mono nf-mono--ink"><%= h(row[:cidr]) %></td>
+              <td>every client</td>
+              <td>
+                <a href="/sites/<%= row[:id] %>">site <%= h(row[:name]) %></a>
+                <% unless row[:enabled] %><span class="nf-label nf-label--off">DISABLED</span><% end %>
+              </td>
+              <td></td>
+            </tr>
+          <% end %>
+          <% @rows.each do |row| %>
+            <% c = row[:client_id] && by_id[row[:client_id]] %>
+            <tr>
+              <td class="nf-mono nf-mono--ink">
+                <%= h(row[:cidr]) %>
+                <% if (site = @redundant[row[:id]]) %>
+                  <span class="nf-label nf-label--warn">ALSO ROUTED BY SITE <%= h(site[:name].upcase) %></span>
+                <% end %>
+              </td>
+              <td>
+                <% if row[:client_id].nil? %>
+                  every client
+                <% elsif c %>
+                  <a href="/clients/<%= c[:id] %>"><%= h(c[:name]) %></a> only
+                <% else %>
+                  <span class="nf-label nf-label--warn">CLIENT #<%= row[:client_id] %></span>
+                <% end %>
+              </td>
+              <td class="nf-small"><%= row[:client_id] ? "client route" : "global route" %></td>
+              <td class="nf-actions">
+                <form method="post" action="/extra-routes/<%= row[:id] %>/delete" class="naaf-inline">
+                  <%= csrf_tag("/extra-routes/#{row[:id]}/delete") %>
+                  <button class="nf-btn nf-btn--sm" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="/extra-routes" class="naaf-form" id="add-route">
+      <%= csrf_tag("/extra-routes") %>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Destination</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="cidr" placeholder="192.168.9.0/24" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Applies to</span>
+          <span class="nf-select"><select name="client_id">
+            <option value="">Every client</option>
+            <% @clients.each do |c| %>
+              <option value="<%= c[:id] %>"><%= h(c[:name]) %> (<%= h(c[:wg_ip]) %>)</option>
+            <% end %>
+          </select></span>
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Add route</button></div>
+      </div>
+      <p class="nf-field__hint">List networks behind the tunnel; the VPN network is always included.</p>
+    </form>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="exit">
+  <h2 class="nf-box__title">internet exit for full-tunnel clients</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      Full-tunnel clients leave through this peer, so destinations see its address,
+      not this box. Split clients do not send internet here. This box's own traffic
+      (SSH, DNS passthrough, backups, the tools page) stays on the WAN; the SOCKS5
+      proxy follows the exit when it is up. A peer that is down black-holes
+      full-tunnel internet: turn it off to fall back to WAN masquerade.
+    </p>
+    <% if @exit.nil? %>
+      <p class="naaf-empty">No internet exit. Full-tunnel clients leave through the hub's WAN.</p>
+      <div class="naaf-grid2">
+        <section class="nf-box">
+          <h3 class="nf-box__title">register with cloudflare warp</h3>
+          <div class="nf-box__body naaf-stack">
+            <p class="nf-small">
+              Makes a keypair on this box and asks Cloudflare for a WARP peer. The
+              private key is stored and never shown. The Cloudflare client API is
+              unofficial and can break; if it does, add the exit by hand.
+            </p>
+            <form method="post" action="/exit/warp">
+              <%= csrf_tag("/exit/warp") %>
+              <button class="nf-btn nf-btn--primary" type="submit">Register with Cloudflare WARP</button>
+            </form>
+          </div>
+        </section>
+        <section class="nf-box">
+          <h3 class="nf-box__title">add manually</h3>
+          <div class="nf-box__body">
+            <details class="naaf-more">
+              <summary>Paste a WireGuard peer</summary>
+              <form method="post" action="/exit" class="naaf-form">
+                <%= csrf_tag("/exit") %>
+                <p class="nf-small">
+                  A client config's <span class="nf-mono nf-mono--ink">PrivateKey</span>, the peer's
+                  <span class="nf-mono nf-mono--ink">PublicKey</span>, <span class="nf-mono nf-mono--ink">Endpoint</span> and
+                  <span class="nf-mono nf-mono--ink">Address</span>. Leave the private key blank to generate one; the
+                  matching public key is shown once. The endpoint may also be an enabled
+                  client's VPN IP.
+                </p>
+                <%= render("partials/exit_fields", locals: {ex: nil}) %>
+                <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Add exit</button></div>
+              </form>
+            </details>
+          </div>
+        </section>
+      </div>
+    <% else %>
+      <% ex = @exit %>
+      <dl class="nf-stats">
+        <dt>Exit</dt>
+        <dd>
+          <b><%= h(ex[:name]) %></b>
+          <span class="nf-label nf-label--<%= ex[:enabled] ? "ok" : "off" %>"><%= ex[:enabled] ? "ON" : "OFF" %></span>
+          <span class="naaf-chip"><%= h(ex[:provider]) %></span>
+        </dd>
+        <dt>Endpoint</dt><dd class="nf-mono nf-mono--ink"><%= h(ex[:endpoint]) %></dd>
+        <% if ex[:observed_endpoint] %>
+          <dt>Seen at</dt><dd class="nf-mono nf-mono--ink"><%= h(ex[:observed_endpoint]) %></dd>
+        <% end %>
+        <dt>Address</dt><dd class="nf-mono nf-mono--ink"><%= h(ex[:address]) %></dd>
+        <dt>Handshake</dt><dd><%= fmt.ago(ex[:last_handshake_at]) %></dd>
+        <dt>Traffic</dt><dd><%= fmt.bytes(ex[:rx_bytes]) %> in, <%= fmt.bytes(ex[:tx_bytes]) %> out</dd>
+        <dt>MTU</dt><dd class="nf-mono nf-mono--ink"><%= ex[:mtu] %></dd>
+        <dt>Keepalive</dt><dd><%= ex[:keepalive] %>s</dd>
+        <dt>Interface</dt><dd class="nf-mono nf-mono--ink"><%= h(@exit_if) %></dd>
+        <dt>Peer key</dt><dd class="nf-mono naaf-keyline"><%= h(ex[:pubkey]) %></dd>
+      </dl>
+      <% if @exit_via %>
+        <div class="nf-notice nf-notice--info"><span>
+          Reached through client <a href="/clients/<%= @exit_via[:id] %>"><%= h(@exit_via[:name]) %></a>
+          (<span class="nf-mono nf-mono--ink"><%= h(@exit_via[:wg_ip]) %></span>): this box dials it inside wg0.
+          If that machine sleeps or goes offline, every full-tunnel client loses
+          internet. It cannot be deleted, or disabled while this exit is on.
+        </span></div>
+      <% end %>
+      <details class="naaf-more">
+        <summary>Edit the exit</summary>
+        <form method="post" action="/exit/<%= ex[:id] %>" class="naaf-form">
+          <%= csrf_tag("/exit/#{ex[:id]}") %>
+          <%= render("partials/exit_fields", locals: {ex: ex}) %>
+          <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Save</button></div>
+        </form>
+      </details>
+      <section class="nf-danger">
+        <div class="nf-hazard"><span>DANGER ZONE</span></div>
+        <div class="nf-danger__row">
+          <p><b><%= ex[:enabled] ? "Turn off" : "Turn on" %> the exit.</b> <%= ex[:enabled] ? "Full-tunnel internet falls back to the hub's WAN." : "Full-tunnel internet leaves through this peer again." %></p>
+          <form method="post" action="/exit/<%= ex[:id] %>/toggle" class="naaf-inline">
+            <%= csrf_tag("/exit/#{ex[:id]}/toggle") %>
+            <button class="nf-btn" type="submit"><%= ex[:enabled] ? "Disable" : "Enable" %></button>
+          </form>
+        </div>
+        <div class="nf-danger__row">
+          <p><b>Delete the exit.</b> Removes the interface, its rules and table 159. Its private key is gone for good.</p>
+          <details class="naaf-confirm">
+            <summary class="nf-btn nf-btn--danger">Delete exit</summary>
+            <form method="post" action="/exit/<%= ex[:id] %>/delete">
+              <%= csrf_tag("/exit/#{ex[:id]}/delete") %>
+              <button class="nf-btn nf-btn--danger" type="submit">Yes, delete the exit</button>
+            </form>
+          </details>
+        </div>
+      </section>
+    <% end %>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="socks">
+  <h2 class="nf-box__title">per-app egress: socks5</h2>
+  <div class="nf-box__body">
+    <% if @proxy %>
+      <p>
+        <span class="nf-mono nf-mono--ink"><%= h(@proxy) %></span>, reachable from the tunnel only. It follows the
+        internet exit when one is on. Try
+        <span class="nf-mono nf-mono--ink">curl --socks5-hostname <%= h(@proxy) %> https://example.com</span>.
+      </p>
+    <% else %>
+      <p class="naaf-empty">The SOCKS5 proxy is off on this box (<span class="nf-mono nf-mono--ink">NAAF_PROXY_ENABLED=0</span>).</p>
+    <% end %>
+  </div>
+</section>

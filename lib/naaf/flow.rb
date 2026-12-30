@@ -271,7 +271,7 @@ module Naaf
             "is a blackhole on the laptop, not a rule on this box."
         end
         Step.new(stage: "Client AllowedIPs (#{flavor})", verdict: :info, detail: detail,
-          rule: "AllowedIPs = #{allowed}", fix: hit ? nil : "/extra-routes")
+          rule: "AllowedIPs = #{allowed}", fix: hit ? nil : "/routing")
       }
     rescue ArgumentError => e
       # audit_transport_capture refuses a route set that would capture a ws
@@ -343,7 +343,7 @@ module Naaf
           detail: "#{row[:name]} does not expose #{proto}/#{dport}, and spoke-to-spoke is " \
                   "default-deny. Expose the port to open it — `AllowedIPs` is a client-side " \
                   "hint and will not do it.",
-          rule: "iifname \"#{wg}\" oifname \"#{wg}\" counter drop", fix: "/exposed-ports")
+          rule: "iifname \"#{wg}\" oifname \"#{wg}\" counter drop", fix: "/access")
       end
       steps
     end

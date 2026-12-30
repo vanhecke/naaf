@@ -1,61 +1,38 @@
-<div class="box naaf-tile <%= s.app[:reconcile_failing] ? "naaf-alert" : (s.app[:backups_enabled] ? "" : "naaf-warn") %>">
-  <h2 class="title is-6">Naaf</h2>
-
-  <table class="table is-fullwidth is-narrow is-size-7">
-    <tbody>
-      <tr>
-        <th>Uptime</th>
-        <td class="naaf-num">
-          <%= fmt.duration(s.app[:uptime]) %>
-          <span class="has-text-grey">· host <%= fmt.duration(s.system[:uptime]) %></span>
-        </td>
-      </tr>
-      <tr>
-        <th>Process</th>
-        <td class="naaf-num">
-          <%= fmt.bytes(s.app[:rss]) %> RSS · <%= fmt.pct(s.app[:cpu_pct], places: 1) %> cpu
-        </td>
-      </tr>
-      <tr>
-        <th>Ruby</th>
-        <td class="naaf-num">
-          <%= h(s.app[:ruby]) %>
-          <% if s.app[:yjit] %><span class="tag naaf-chip has-text-success-on-scheme ml-1">YJIT</span><% end %>
-          <span class="has-text-grey">· <%= fmt.compact(s.app[:gc_count]) %> GCs</span>
-        </td>
-      </tr>
-      <tr>
-        <th>Database</th>
-        <td class="naaf-num">
-          <%= fmt.bytes(s.app[:db_bytes]) %>
-          <span class="has-text-grey">+ <%= fmt.bytes(s.app[:wal_bytes]) %> WAL</span>
-        </td>
-      </tr>
-      <tr>
-        <th>Backup</th>
-        <td class="naaf-num">
-          <% if s.app[:backups_enabled] %>
-            <%= fmt.ago(s.app[:backup_at]) %>
-            <span class="has-text-grey">· <%= fmt.bytes(s.app[:backup_bytes]) %></span>
-          <% else %>
-            <span class="tag is-warning">disabled</span>
-          <% end %>
-        </td>
-      </tr>
-      <tr>
-        <th>Reconcile</th>
-        <td class="naaf-num">
-          <% if s.app[:reconcile_failing] %>
-            <span class="tag is-danger">failing</span>
-            <%# Deliberately no detail: the helper's message can carry key
-                material. `journalctl -u naaf` has the whole thing. %>
-            <span class="has-text-grey">see <code>journalctl -u naaf</code></span>
-          <% else %>
-            <%= fmt.ago(s.app[:reconcile_at]) %>
-            <span class="has-text-grey">· applied <%= fmt.ago(s.app[:apply_at]) %></span>
-          <% end %>
-        </td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+<section class="nf-box nf-box--plain <%= s.app[:reconcile_failing] ? "naaf-alert" : (s.app[:backups_enabled] ? "" : "naaf-warn") %>">
+  <h2 class="nf-box__title">naaf process</h2>
+  <div class="nf-box__body">
+    <dl class="nf-stats">
+      <dt>Uptime</dt>
+      <dd><%= fmt.duration(s.app[:uptime]) %> <span class="nf-small">&middot; host <%= fmt.duration(s.system[:uptime]) %></span></dd>
+      <dt>Process</dt>
+      <dd><%= fmt.bytes(s.app[:rss]) %> RSS &middot; <%= fmt.pct(s.app[:cpu_pct], places: 1) %> cpu</dd>
+      <dt>Ruby</dt>
+      <dd>
+        <%= h(s.app[:ruby]) %>
+        <% if s.app[:yjit] %><span class="nf-label nf-label--ok">YJIT</span><% end %>
+        <span class="nf-small">&middot; <%= fmt.compact(s.app[:gc_count]) %> GCs</span>
+      </dd>
+      <dt>Database</dt>
+      <dd><%= fmt.bytes(s.app[:db_bytes]) %> <span class="nf-small">+ <%= fmt.bytes(s.app[:wal_bytes]) %> WAL</span></dd>
+      <dt>Backup</dt>
+      <dd>
+        <% if s.app[:backups_enabled] %>
+          <%= fmt.ago(s.app[:backup_at]) %> <span class="nf-small">&middot; <%= fmt.bytes(s.app[:backup_bytes]) %></span>
+        <% else %>
+          <span class="nf-label nf-label--warn">DISABLED</span>
+        <% end %>
+      </dd>
+      <dt>Reconcile</dt>
+      <dd>
+        <% if s.app[:reconcile_failing] %>
+          <span class="nf-label nf-label--down">FAILING</span>
+          <%# Deliberately no detail: the helper's message can carry key
+              material. `journalctl -u naaf` has the whole thing. %>
+          <span class="nf-small">see <span class="nf-mono nf-mono--ink">journalctl -u naaf</span></span>
+        <% else %>
+          <%= fmt.ago(s.app[:reconcile_at]) %> <span class="nf-small">&middot; applied <%= fmt.ago(s.app[:apply_at]) %></span>
+        <% end %>
+      </dd>
+    </dl>
+  </div>
+</section>

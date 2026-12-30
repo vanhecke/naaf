@@ -1,0 +1,174 @@
+<% domain = @settings[:dns_domain] %>
+<section class="nf-box nf-box--plain" id="names">
+  <h1 class="nf-box__title">names in .<%= h(domain) %></h1>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      The hub's resolver answers A records for every client
+      (<span class="nf-mono nf-mono--ink">&lt;hostname&gt;.<%= h(domain) %></span> and the bare hostname, plus reverse
+      DNS), the gateway and the <span class="nf-mono nf-mono--ink"><%= h(domain) %></span> apex. A static record with
+      the same name overrides an automatic one. Only A records are served.
+    </p>
+    <div class="nf-tablewrap">
+      <table class="nf-table">
+        <thead><tr><th>Name</th><th>Value</th><th class="nf-num">TTL</th><th>Source</th><th></th></tr></thead>
+        <tbody>
+          <% @auto_rows.each do |row| %>
+            <% overridden = @shadowed.include?(Naaf::Zone.normalize(row[:name])) %>
+            <% cid = (row[:source] == :client) && @clients_by_host[row[:name].to_s.split(".").first] %>
+            <tr>
+              <td class="nf-mono nf-mono--ink"><%= h(row[:name]) %></td>
+              <td class="nf-mono"><%= overridden ? "<s>#{h(row[:value])}</s>" : h(row[:value]) %></td>
+              <td class="nf-num nf-small">60</td>
+              <td class="nf-small">
+                <% if cid %>
+                  <a href="/clients/<%= cid %>">client</a>
+                <% else %>
+                  <%= h(row[:source]) %>
+                <% end %>
+              </td>
+              <td class="nf-actions">
+                <% if overridden %><span class="nf-label nf-label--warn">OVERRIDDEN BY STATIC</span><% end %>
+              </td>
+            </tr>
+          <% end %>
+          <% @rows.each do |row| %>
+            <tr>
+              <td class="nf-mono nf-mono--ink"><%= h(row[:name]) %></td>
+              <td class="nf-mono"><%= h(row[:value]) %></td>
+              <td class="nf-num nf-small"><%= row[:ttl] %></td>
+              <td class="nf-small">static</td>
+              <td class="nf-actions">
+                <form method="post" action="/dns-records/<%= row[:id] %>/delete" class="naaf-inline">
+                  <%= csrf_tag("/dns-records/#{row[:id]}/delete") %>
+                  <button class="nf-btn nf-btn--sm" type="submit">Delete</button>
+                </form>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <% if @rows.empty? %>
+      <p class="naaf-empty">No static records. Client hostnames still resolve automatically.</p>
+    <% end %>
+    <form method="post" action="/dns-records" class="naaf-form" id="add-record">
+      <%= csrf_tag("/dns-records") %>
+      <div class="naaf-row">
+        <label class="nf-field naaf-wide">
+          <span class="nf-field__label">Name</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="name" placeholder="service.<%= h(domain) %>" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">IPv4 address</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="value" placeholder="10.8.0.10" required>
+        </label>
+        <label class="nf-field naaf-narrow">
+          <span class="nf-field__label">TTL</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="number" name="ttl" min="0" value="60">
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Add record</button></div>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="conditional-forwarding">
+  <h2 class="nf-box__title">forwarding</h2>
+  <div class="nf-box__body naaf-stack">
+    <p class="naaf-intro">
+      Send one domain to a different resolver. The match is a suffix, dnsmasq-style:
+      <span class="nf-mono nf-mono--ink">example.com</span> matches itself and every name under it, and the
+      longest matching suffix wins. The zone above always answers first, so a
+      <span class="nf-mono nf-mono--ink">.<%= h(domain) %></span> name is never forwarded. A reverse zone such as
+      <span class="nf-mono nf-mono--ink">1.168.192.in-addr.arpa</span> is a legal domain.
+    </p>
+    <div class="nf-tablewrap">
+      <table class="nf-table">
+        <thead><tr><th>Domain</th><th>Resolver</th><th>Set on</th><th>Notes</th><th></th></tr></thead>
+        <tbody>
+          <% @forwarders.each do |row| %>
+            <tr>
+              <td class="nf-mono nf-mono--ink">*.<%= h(row[:suffix]) %></td>
+              <td class="nf-mono"><%= h(row[:server]) %><%= (row[:port] == 53) ? "" : ":#{row[:port]}" %></td>
+              <td>
+                <%# Site-owned rows are read-only here. The delete route filters on
+                    site_id IS NULL as well, so this is a presentation choice on
+                    top of a guarantee rather than instead of one. %>
+                <% if row[:site_id] %>
+                  <a href="/sites/<%= row[:site_id] %>">site <%= h(row[:site_name]) %></a>
+                  <% unless row[:site_enabled] %><span class="nf-label nf-label--off">DISABLED</span><% end %>
+                <% else %>
+                  <span class="nf-small">here</span>
+                <% end %>
+              </td>
+              <td class="nf-small"><%= h(row[:notes].to_s) %></td>
+              <td class="nf-actions">
+                <% if row[:site_id] %>
+                  <a class="nf-small" href="/sites/<%= row[:site_id] %>#site-dns">managed on the site</a>
+                <% else %>
+                  <form method="post" action="/dns-forwarders/<%= row[:id] %>/delete" class="naaf-inline">
+                    <%= csrf_tag("/dns-forwarders/#{row[:id]}/delete") %>
+                    <button class="nf-btn nf-btn--sm" type="submit">Delete</button>
+                  </form>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+          <tr>
+            <td class="nf-small">everything else</td>
+            <td class="nf-mono"><%= h(@settings[:dns_upstream]) %></td>
+            <td class="nf-small">upstream</td>
+            <td></td>
+            <td class="nf-actions"><a class="nf-small" href="#zone">change</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="/dns-forwarders" class="naaf-form" id="forward-domain">
+      <%= csrf_tag("/dns-forwarders") %>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Domain</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="suffix" placeholder="example.com" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Resolver</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="server" placeholder="9.9.9.9" required>
+        </label>
+        <label class="nf-field naaf-narrow">
+          <span class="nf-field__label">Port</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="number" name="port" value="53" min="1" max="65535">
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Notes</span>
+          <input class="nf-input" type="text" name="notes" placeholder="corporate split-horizon">
+        </label>
+      </div>
+      <p class="nf-field__hint">A leading <span class="nf-mono nf-mono--ink">*.</span> is accepted and stripped.</p>
+      <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Forward domain</button></div>
+    </form>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="zone">
+  <h2 class="nf-box__title">zone</h2>
+  <div class="nf-box__body">
+    <form method="post" action="/dns/zone" class="naaf-form">
+      <%= csrf_tag("/dns/zone") %>
+      <div class="naaf-row">
+        <label class="nf-field">
+          <span class="nf-field__label">Internal domain</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="dns_domain" value="<%= h(domain) %>" placeholder="vpn" required>
+        </label>
+        <label class="nf-field">
+          <span class="nf-field__label">Default upstream</span>
+          <input class="nf-input nf-mono nf-mono--ink" type="text" name="dns_upstream" value="<%= h(@settings[:dns_upstream]) %>" placeholder="1.1.1.1" required>
+        </label>
+        <div class="nf-btnrow"><button class="nf-btn" type="submit">Save zone</button></div>
+      </div>
+      <p class="nf-field__hint">Renaming the domain renames every automatic record. Split-without-DNS clients never use this resolver.</p>
+    </form>
+  </div>
+</section>
+
+<%= render("metrics/dns", locals: {s: snapshot}) %>

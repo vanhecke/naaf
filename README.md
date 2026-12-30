@@ -82,7 +82,8 @@ Data-plane daemons are separate systemd units, not reactor tasks:
 `/etc/nftables.conf` (table `inet filter`). Application code does not write it.
 Provisioning renders it once from `deploy/nftables.conf.template`.
 
-The UI is ERB, vendored Bulma, and vendored htmx plus its SSE extension
+The UI is ERB, the vendored naaf design system (`vendor/naaf-ds.css`, plain
+CSS), and vendored htmx plus its SSE extension
 (`vendor/htmx.min.js`, `vendor/htmx-ext-sse.min.js`). There is no application
 JavaScript, no inline script, and no Node build.
 
@@ -91,20 +92,29 @@ JavaScript, no inline script, and no Node build.
 One bcrypt password, session cookie `NAAF_SESSION_COOKIE` (default
 `naaf.session`), lifetime `NAAF_SESSION_DAYS` (default 7). Every state-changing
 form is a POST with a CSRF token, then a redirect. **Re-apply state** in the
-navbar is `POST /apply`.
+hub sidebar is `POST /apply`.
 
-| Page | Route | What it stores |
+The menu is status :: clients :: sites :: access :: routing :: dns :: tools ::
+settings. Every client and every site has its own page, which gathers
+everything about that one machine: its configs, what it exposes, its forwards,
+its routes, a path check, and its danger zone.
+
+| Page | Route | What it shows and stores |
 |---|---|---|
-| Dashboard | `GET /` | Nothing. Live fragments; see [Dashboard](#dashboard-and-peer-status). |
-| Clients | `/clients` | `clients`. Keys, enable, delete, config download, QR. |
-| Exposed ports | `/exposed-ports` | `exposed_ports`. Spoke-to-spoke allow-list. |
-| Port forwards | `/port-forwards` | `port_forwards`. WAN DNAT, with an enable toggle. |
-| Sites | `/sites` | `sites`, `site_networks`, site-owned `dns_forwarders`. |
-| Internet exit | `/exit` | `exits`. At most one row. |
-| Routes | `/extra-routes` | `extra_routes`. Global or per-client CIDRs in `AllowedIPs`. |
-| DNS | `/dns-records` | `dns_records` and admin-owned `dns_forwarders`. |
-| Troubleshoot | `/troubleshoot` | Nothing. `ping`, `traceroute`, `curl`, and a flow tester. |
-| Settings | `/settings` | Editable `settings` columns, and the admin password. |
+| Status | `GET /` | Nothing stored. Live fragments; see [Dashboard](#dashboard-and-peer-status). |
+| Clients | `/clients` | `clients`. The list and the add form. |
+| Client | `/clients/:id` | One client: config downloads and QR, SSH public key, exposed services, port forwards, routes, a path check, enable and delete. |
+| Sites | `/sites` | `sites`. The list and the add form. |
+| Site | `/sites/:id` | One site: the remote `[Peer]` values, `site_networks`, site-owned `dns_forwarders`, edit, enable and delete. |
+| Access | `/access` | `exposed_ports` (spoke-to-spoke allow-list) and `port_forwards` (WAN DNAT), across all clients. |
+| Routing | `/routing` | `extra_routes` (global or per-client CIDRs in `AllowedIPs`), site networks read-only, and `exits` (at most one row) under `#exit`. |
+| DNS | `/dns` | `dns_records`, admin-owned `dns_forwarders`, and the zone name and upstream. |
+| Tools | `/tools` | Nothing. The path checker, and `ping`, `traceroute`, `curl`. |
+| Settings | `/settings` | Editable `settings` columns, feature switches, backups, apply state, the admin password. |
+
+The old list routes (`/exposed-ports`, `/port-forwards`, `/extra-routes`,
+`/exit`, `/dns-records`, `/troubleshoot`) redirect to their new pages; their
+POST routes are unchanged.
 
 ## Clients
 
@@ -128,7 +138,8 @@ leaves a download. After the download the only recovery is to delete the client
 and add it again.
 
 Each client row shows the name, `<hostname>.<dns_domain>`, the VPN address,
-enabled or disabled, last handshake, and a truncated public key. Disable
+enabled or disabled, last handshake, and the services and forwards it opens.
+The WireGuard public key and the SSH public key live on `/clients/:id`. Disable
 removes the peer from `wg0` on the next apply. A disabled client is not a
 kernel peer. The client whose VPN address is the internet exit's endpoint
 cannot be deleted, and cannot be disabled while that exit is enabled: IPAM
@@ -157,14 +168,14 @@ client is the [SOCKS5 proxy](#socks5-proxy). `full` sends everything through
 the hub; with an [internet exit](#internet-exit) enabled, that traffic leaves
 via `wg-exit` instead of WAN masquerade.
 
-The Clients page shows one QR button, for `split`. `GET /clients/:id/qr/:flavor`
-also renders `split-nodns` and `full` as inline SVG (`rqrcode`). The `ws` and
-`ssh` flavors return 404: their `PreUp` / `PostDown` hooks make the iOS and
-Android WireGuard apps reject the file. They are `wg-quick(8)` only. There is
-no full-tunnel-over-tunnel flavor. `AllowedIPs = 0.0.0.0/0`, or any extra route
-that covers the endpoint address, would capture the transport's own TCP
-session. `audit_transport_capture` raises for the `ws` and `ssh` flavors and
-logs a warning for plain `split`.
+The client page shows a QR button for `split`, `split-nodns`, and `full`.
+`GET /clients/:id/qr/:flavor` renders those three as inline SVG (`rqrcode`).
+The `ws` and `ssh` flavors return 404: their `PreUp` / `PostDown` hooks make
+the iOS and Android WireGuard apps reject the file. They are `wg-quick(8)`
+only. There is no full-tunnel-over-tunnel flavor. `AllowedIPs = 0.0.0.0/0`,
+or any extra route that covers the endpoint address, would capture the
+transport's own TCP session. `audit_transport_capture` raises for the `ws`
+and `ssh` flavors and logs a warning for plain `split`.
 
 `wg-quick` takes the interface name from the basename and refuses anything
 outside 15 characters before `.conf`. Downloads are `<host>-split.conf`,
@@ -172,8 +183,10 @@ outside 15 characters before `.conf`. Downloads are `<host>-split.conf`,
 and `<host>-sshnd.conf`, with the hostname truncated so the stem fits.
 
 While `NAAF_WSTUNNEL_ENABLED=1` but `65-wstunnel` has not written
-`/etc/naaf/wstunnel.env`, `/clients` shows a banner and still offers the `ws`
-buttons. Every file they would produce dials a path the server rejects.
+`/etc/naaf/wstunnel.env`, `/clients` and `/clients/:id` show a banner and
+still offer the `ws` downloads. Every file they would produce dials a path
+the server rejects. If `NAAF_SSHTUNNEL_ENABLED=1` but wstunnel is off,
+`/clients` shows a banner and the `ssh` flavors are not offered.
 
 ## Sites and routed subnets
 
@@ -199,10 +212,10 @@ Masquerade is off unless the remote will not put `wg_subnet` in its
 networks. Return connections from the LAN then see the hub's assigned address,
 not the laptop.
 
-`/extra-routes` is the other half of split routing. A row with `client_id`
+`/routing` is the other half of split routing. A row with `client_id`
 NULL applies to every client; a row bound to one client applies only to that
 client. The page lists site networks so the split set is visible in one place;
-those rows are edited on `/sites`. Disabled sites still show there, marked
+those rows are edited on `/sites/:id`. Disabled sites still show there, marked
 disabled, and are omitted from the rendered `AllowedIPs`.
 
 A site can also name a DNS server and a list of domains. Those become
@@ -221,7 +234,7 @@ Spoke-to-spoke forwarding is default-deny in the `inet naaf` forward chain.
 5. traffic to or from `site_nets`
 6. `counter drop`
 
-`/exposed-ports` fills those sets. A row is one client, `tcp` or `udp`, and a
+`/access` fills those sets. A row is one client, `tcp` or `udp`, and a
 single port or an inclusive range (`8000-8100`). Ranges that share a start, or
 that overlap an existing range for the same client and protocol, are refused.
 Deleting a client cascades its exposed ports. A disabled client's ports are
@@ -233,7 +246,7 @@ the explicit spoke-to-spoke rule.
 
 ## Port forwards
 
-`/port-forwards` is inbound DNAT from `settings.wan_interface` to a client's
+`/access` is inbound DNAT from `settings.wan_interface` to a client's
 VPN address. Each row is a public port, `tcp` or `udp`, a target port, and an
 enabled flag. The public port is unique per protocol. Disabled rows stay in
 the database and emit no rule.
@@ -279,7 +292,7 @@ only from `Reconciler#apply!`. The maps are:
 
 Anything the zone does not answer goes to `settings.dns_upstream` (default
 `1.1.1.1`), or to the forwarder whose suffix matches. Admin-owned forwarders
-are added on `/dns-records`. Site-owned ones are added on the site and shown
+are added on `/dns`. Site-owned ones are added on the site and shown
 read-only on the DNS page. A disabled site contributes no forwarder: it is not
 a kernel peer, so the rule would turn an ordinary lookup into a hang. A site's
 resolver address has to sit inside one of that site's own networks, because
@@ -295,7 +308,7 @@ deadline. A timeout is counted as `upstream_fail`.
 
 ## Internet exit
 
-`/exit` holds at most one `exits` row: a second WireGuard identity, on
+The internet exit (`/routing#exit`) holds at most one `exits` row: a second WireGuard identity, on
 `wg-exit`, whose `AllowedIPs` is `0.0.0.0/0`. `exits.privkey` is the hub's key
 toward that peer. It is stored, never logged, and never rendered after the
 one-time flash that shows the matching public key when the hub generated the
@@ -311,7 +324,7 @@ Full-tunnel clients (`full`) are policy-routed into table 159:
 
 `inet naaf` masquerades `wg_subnet` out `wg-exit`, clamps TCP MSS to the exit
 MTU minus 40, and keeps the WAN masquerade rule for hub-originated traffic.
-SSH, DNS passthrough, backups, and the Troubleshoot tools stay on the WAN.
+SSH, DNS passthrough, backups, and the Tools page stay on the WAN.
 The SOCKS proxy follows the exit. Split clients do not send their default
 route here. A disabled or deleted exit removes the interface, the rules, and
 table 159, and full-tunnel internet returns to WAN masquerade. A peer that is
@@ -408,7 +421,7 @@ curl --socks5-hostname <server_ip>:1080 https://example.com
 `<server_ip>` is `settings.server_ip` (`10.8.0.1` in `naaf.conf.example`).
 `gateway.<dns_domain>` resolves to the same address. With no internet exit,
 destinations see the WAN address. With an exit enabled, the proxy uid follows
-table 159. SSH, ACME, Litestream, and the Troubleshoot tools do not.
+table 159. SSH, ACME, Litestream, and the Tools page do not.
 
 `NAAF_PROXY_ENABLED=0` and `./deploy.sh --step 66-socks` remove the unit. The
 package and the user stay. Detail: [docs/PROXY.md](docs/PROXY.md).
@@ -453,9 +466,9 @@ Panels:
 
 `poll!` is what marks a peer online. The dashboard reads `Metrics::PeerStats`,
 which that loop publishes. It does not call the helper. The internet exit is
-shown on `/exit` from the row `poll!` updates, not in the peer table.
+shown on `/routing#exit` from the row `poll!` updates, not in the peer table.
 
-`/troubleshoot` runs `ping`, `traceroute`, and `curl` as the `naaf` user when
+`/tools` runs `ping`, `traceroute`, and `curl` as the `naaf` user when
 `NAAF_DIAG_ENABLED=1`. Paths come from a fixed candidate list, arguments from
 an anchored whitelist, concurrency from `NAAF_DIAG_CONCURRENCY` (default 2),
 and a hard kill at `NAAF_DIAG_TIMEOUT` (default 10s). `curl` refuses
@@ -672,7 +685,7 @@ provision time:
 - Web, DNS, reconcile, session: `NAAF_WEB_PORT`, `NAAF_DNS_PORT`,
   `NAAF_DNS_UPSTREAM_TIMEOUT`, `NAAF_RECONCILE_INTERVAL`, `NAAF_SESSION_SECRET`,
   `NAAF_SESSION_COOKIE`, `NAAF_SESSION_DAYS`.
-- Metrics and the Troubleshoot tools: `NAAF_METRICS_INTERVAL`,
+- Metrics and the Tools page: `NAAF_METRICS_INTERVAL`,
   `NAAF_METRICS_HISTORY`, `NAAF_METRICS_SSE`, `NAAF_METRICS_POLL_INTERVAL`,
   `NAAF_METRICS_DNS_NAMES`, `NAAF_DIAG_ENABLED`, `NAAF_DIAG_TIMEOUT`,
   `NAAF_DIAG_CONCURRENCY`.
@@ -714,7 +727,7 @@ db/schema.rb            settings, clients, exposed_ports, port_forwards,
                         dns_records, dns_forwarders, extra_routes, sites,
                         site_networks, exits
 views/                  ERB pages and the client-config templates
-vendor/                 bulma.min.css, htmx.min.js, htmx-ext-sse.min.js, naaf.css
+vendor/                 naaf-ds.css, htmx.min.js, htmx-ext-sse.min.js, naaf.css
 test/                   sus tests
 deploy.sh               the one deploy command
 deploy/                 units, nftables template, provision steps, verify.sh

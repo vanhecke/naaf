@@ -8,7 +8,7 @@
 - Sequel + SQLite at /var/lib/naaf/naaf.db — the single source of truth
 - nftables table `inet naaf` (app-owned) + /etc/nftables.conf (static, off-limits)
 - Root helper daemon on /run/naaf/helper.sock — the ONLY privileged code
-- ERB + vendored Bulma + vendored htmx. NO Node, NO npm, NO asset pipeline
+- ERB + vendored naaf design system CSS + vendored htmx. NO Node, NO npm, NO asset pipeline
 - Standard (standardrb) for style; sus + sus-fixtures-async for tests
 
 ## Commands
@@ -57,7 +57,7 @@
   `HelperClient#call` opens a fresh socket under a mutex; a slow helper call
   runs on the calling fiber.
 - The ONE exception is `lib/naaf/diagnostics.rb`: `ping`, `traceroute` and
-  `curl`, spawned by the web process for the Troubleshoot page. They are
+  `curl`, spawned by the web process for the Tools page. They are
   unprivileged (Debian ships `ping` with `cap_net_raw+ep`, traceroute's default
   UDP mode needs no privilege, curl needs none), reached by ABSOLUTE path from a
   candidate list rather than through `PATH`, invoked as an argv array, bounded
@@ -88,7 +88,7 @@
   `NAAF_EXIT_INTERFACE` instead.
 - The exit can be one of our own clients (`docs/EXIT.md`): its endpoint is that
   client's `wg_ip`, and `wg-exit`'s UDP rides wg0 to it (tunnel-in-tunnel). It
-  is plain row data — no helper, renderer or kernel difference. The `/exit` form
+  is plain row data — no helper, renderer or kernel difference. The exit form
   (and the toggle on the way ON) requires an endpoint inside `wg_subnet` to be
   an ENABLED client, never `server_ip`, with MTU ≤ wg0 MTU − 60. The client
   carrying it cannot be deleted, nor disabled while the exit is enabled — IPAM
@@ -156,11 +156,14 @@
   vendored script is an "Ask first".
 - Interactivity is server-rendered fragments swapped via hx-* attributes.
   If something seems to need scripting, move the behaviour to the server.
-- Bulma is class-based: table.is-fullwidth, .field/.control, .button.is-danger,
-  .notification. Bulma ships no JS — do not add its optional JS snippets.
+- The design system is class-based CSS with no JS: `nf-` classes
+  (nf-box, nf-table, nf-btn, nf-field, nf-label, nf-notice, nf-danger, …).
+  `vendor/naaf-ds.css` is its tokens plus its bundle, copied verbatim; do not
+  edit it by hand. App-specific layout and the chart colours live in
+  `vendor/naaf.css` under `naaf-` classes. `nf-nav` only wraps where the HTML
+  has whitespace between links, so keep it.
 - Everything static is vendored in `vendor/` and served by Roda's `:public`
-  plugin: bulma.min.css, htmx.min.js, htmx-ext-sse.min.js, and naaf.css (ours —
-  it exists only to colour the inline SVG charts for light and dark). No CDN at
+  plugin: naaf-ds.css, htmx.min.js, htmx-ext-sse.min.js, and naaf.css (ours). No CDN at
   runtime. `bin/ci` pins both scripts by sha384.
 - The dashboard at `/` pushes fragments over ONE SSE stream (`GET /events`).
   Every fragment is also a plain `GET /metrics/<name>`, so the page degrades to
@@ -443,7 +446,7 @@
   `exits.privkey`). `HelperClient#dump` returns the whole response hash;
   `poll!` is the only caller. Peer telemetry reaches the dashboard through
   `Metrics::PeerStats`, published by that one reader. The internet exit is
-  shown on `/exit` from the row `poll!` writes, not via PeerStats. Never put a
+  shown on `/routing#exit` from the row `poll!` writes, not via PeerStats. Never put a
   helper exception message (or any other dump field) into a view or SSE
   fragment — `Reconciler#failed!` keeps the class name only.
 - NEVER install a site dest or extra `/32` that covers the default gateway or

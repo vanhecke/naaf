@@ -1,209 +1,148 @@
-/* Naaf's own stylesheet — the only one. It lives beside the vendored assets
- * because vendor/ is the static root Roda's :public plugin serves; there is no
- * asset pipeline and there must not be one.
+/* Naaf's own layer on top of the design system (naaf-ds.css). It lives beside
+ * the vendored assets because vendor/ is the static root Roda's :public plugin
+ * serves; there is no asset pipeline and there must not be one.
  *
- * Its entire job is colour for the inline SVG charts. The renderers in
- * lib/naaf/renderers/svg.rb emit structure and class names and never name a
- * colour, which is what lets dark mode use *selected* steps for the dark
- * surface rather than an automatic flip of the light ones.
- *
- * Bulma 1.0.4 already switches on prefers-color-scheme and on a data-theme
- * attribute, so both scopes are declared here: the media query follows the OS,
- * the attribute follows an explicit choice, and the attribute wins either way.
+ * naaf-ds.css is the design system as shipped and is replaced whole on a
+ * re-sync. Everything here is what the admin pages need that the system does
+ * not name: page grids, form rows, stat tiles, meters, chart colours, and the
+ * tile states the dashboard fragments set. Values come from the system's
+ * tokens; nothing here introduces a new colour.
  */
 
 :root {
-  --naaf-in: #2a78d6;      /* inbound / primary trend */
-  --naaf-out: #eb6834;     /* outbound */
-  --naaf-grid: #c3c2b7;    /* baselines and rules, one step off the surface */
-  --naaf-good: #0ca30c;
-  --naaf-good-glow: rgba(12, 163, 12, 0.5);
-  --naaf-warning: #fab219;
-  --naaf-critical: #d03b3b;
+  --naaf-in: var(--navy);      /* inbound / primary trend */
+  --naaf-out: var(--violet);   /* outbound */
+  --naaf-grid: var(--silver-dk);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) {
-    --naaf-in: #3987e5;
-    --naaf-out: #d95926;
-    --naaf-grid: #383835;
-  }
-}
+/* --- page structure ------------------------------------------------------ */
 
-:root[data-theme="dark"] {
-  --naaf-in: #3987e5;
-  --naaf-out: #d95926;
-  --naaf-grid: #383835;
-}
+.naaf-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-16); align-content: start; }
+.naaf-main > .nf-box + .nf-box { margin-top: 0; }
+.naaf-main .nf-notice + .nf-notice { margin-top: 0; }
+.naaf-side { display: grid; gap: var(--space-16); align-content: start; }
+.naaf-side .nf-box + .nf-box { margin-top: 0; }
+.naaf-crumb { margin: 0; font-size: 12px; }
+.naaf-intro { margin: 0; font-size: 12px; color: var(--muted); }
+.naaf-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-16); align-items: start; }
+.naaf-grid2 > * { min-width: 0; }
+.naaf-grid2 > .nf-box { margin: 0; }
+.naaf-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-10); }
+.naaf-banner-title { margin: 0; }
+.naaf-banner-status a { color: var(--gold); }
+.naaf-login { max-width: 320px; margin: var(--space-24) auto; }
 
-:root[data-theme="light"] {
-  --naaf-in: #2a78d6;
-  --naaf-out: #eb6834;
-  --naaf-grid: #c3c2b7;
+/* Form rows: fields side by side, wrapping on narrow screens, the button
+   sitting on the same baseline as the inputs. */
+.naaf-row { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-10); align-items: end; }
+.naaf-row > .nf-field { flex: 1 1 140px; }
+.naaf-row > .nf-field.naaf-narrow { flex: 0 1 96px; }
+.naaf-row > .nf-field.naaf-wide { flex: 2 1 240px; }
+.naaf-form { display: grid; gap: var(--space-10); }
+.naaf-form + .naaf-form { margin-top: var(--space-12); }
+.naaf-more > summary { cursor: pointer; font-size: 12px; color: var(--link); }
+.naaf-more[open] > summary { margin-bottom: var(--space-10); }
+.naaf-inline { display: inline; margin: 0; }
+.naaf-after { margin-top: var(--space-10); }
+
+/* "Delete" opens a confirm button instead of a script dialog. */
+.naaf-confirm { display: inline-block; }
+.naaf-confirm > summary { list-style: none; display: inline-flex; }
+.naaf-confirm > summary::-webkit-details-marker { display: none; }
+.naaf-confirm[open] > summary { box-shadow: var(--bevel-in); }
+.naaf-confirm > form { margin-top: var(--space-6); }
+
+/* --- text --------------------------------------------------------------- */
+
+.naaf-mute { color: var(--muted); }
+.naaf-num { font-variant-numeric: tabular-nums; }
+.naaf-empty { margin: 0; font-size: 12px; color: var(--muted); }
+.naaf-keyline { overflow-wrap: anywhere; }
+
+/* Neutral chips: informational counts and tags that are not a status. */
+.naaf-chips { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-6); align-items: center; }
+.naaf-chip {
+  display: inline-block;
+  padding: 0 var(--space-6);
+  font: 11px/1.6 var(--font-sans);
+  color: var(--ink);
+  background: var(--silver-lt);
+  border: 1px solid var(--silver-dk);
+  white-space: nowrap;
+}
+a.naaf-chip, .nf-page a.naaf-chip, .nf-page a.naaf-chip:visited { color: var(--ink); text-decoration: none; }
+.nf-page a.naaf-chip:hover { background: var(--navy); color: var(--on-dark); }
+
+/* --- stat tiles and meters ---------------------------------------------- */
+
+.naaf-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-10); }
+.naaf-tile { border: 1px solid var(--navy-dk); background: var(--box); padding: var(--space-8) var(--space-10); min-width: 0; }
+.naaf-tile--hero { grid-column: 1 / -1; }
+.naaf-tile__label { margin: 0; font: bold 9px/1.4 var(--font-sans); text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.naaf-value { margin: var(--space-2) 0; font: bold 20px/1.2 var(--font-mono); color: var(--ink); }
+.naaf-hero { margin: var(--space-2) 0; font: bold 26px/1.15 var(--font-mono); color: var(--ink); }
+.naaf-tile .nf-small { margin: 0 0 var(--space-4); }
+.naaf-meter { width: 100%; height: 12px; appearance: none; -webkit-appearance: none; border: 0; background: var(--paper); box-shadow: var(--field-sunken); }
+.naaf-meter::-webkit-progress-bar { background: var(--paper); box-shadow: var(--field-sunken); }
+.naaf-meter::-webkit-progress-value { background: var(--navy); }
+.naaf-meter::-moz-progress-bar { background: var(--navy); }
+.naaf-meter.is-hot::-webkit-progress-value { background: var(--status-down); }
+.naaf-meter.is-hot::-moz-progress-bar { background: var(--status-down); }
+
+/* A box or tile whose contents are in a warning or fault state colours its
+   edge. Never the only signal: the box already says what is wrong in words. */
+.nf-box.naaf-warn, .naaf-tile.naaf-warn { border-color: var(--status-warn); box-shadow: 0 0 0 1px var(--status-warn); }
+.nf-box.naaf-alert, .naaf-tile.naaf-alert { border-color: var(--status-down); box-shadow: 0 0 0 1px var(--status-down); }
+
+/* The packet pipeline: three readings and two arrows. */
+.naaf-pipe { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: var(--space-8); align-items: center; text-align: center; }
+.naaf-pipe__arrow { font-size: 18px; color: var(--silver-dk); }
+@media (max-width: 560px) {
+  .naaf-pipe { grid-template-columns: 1fr; }
+  .naaf-pipe__arrow { transform: rotate(90deg); }
 }
 
 /* --- charts ------------------------------------------------------------- */
 
-.naaf-spark {
-  display: block;
-  width: 100%;
-  overflow: visible;
-}
-
-/* 2px lines, thin marks, a wash rather than a saturated block. */
-.naaf-line {
-  fill: none;
-  stroke: var(--naaf-in);
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.naaf-area {
-  fill: var(--naaf-in);
-  fill-opacity: 0.12;
-  stroke: none;
-}
-
+.naaf-spark { display: block; width: 100%; overflow: visible; }
+.naaf-line { fill: none; stroke: var(--naaf-in); stroke-width: 2; stroke-linejoin: miter; stroke-linecap: square; }
+.naaf-area { fill: var(--naaf-in); fill-opacity: 0.14; stroke: none; }
 .naaf-out.naaf-line { stroke: var(--naaf-out); }
 .naaf-out.naaf-area { fill: var(--naaf-out); }
+.naaf-baseline { stroke: var(--naaf-grid); stroke-width: 1; }
+.naaf-sparkcell { width: 110px; }
 
-/* Hairline, solid, recessive — never dashed, which reads as a threshold. */
-.naaf-baseline {
-  stroke: var(--naaf-grid);
-  stroke-width: 1;
-}
+/* --- live indicator ----------------------------------------------------- */
 
-/* --- chrome ------------------------------------------------------------- */
+.naaf-live::before { content: "\25CF\00A0"; color: var(--status-ok); }
 
-/* Bulma derives --bulma-code from the DANGER hue, so every inline <code> comes
- * out red: a hostname, a VPN IP, a config key, a doc path. On a page whose
- * entire job is telling you whether something is wrong, red text that means
- * "this is a filename" is the worst possible default. Neutral, on both schemes.
- */
-code {
-  color: var(--bulma-text-strong);
-  background-color: var(--bulma-background);
-}
+/* --- tool output -------------------------------------------------------- */
 
-/* Neutral pills.
- *
- * Bulma's `is-light` tag variants pin a fixed background lightness, so on the
- * dark surface they land as near-white chips — which makes "backup 55m ago"
- * shout louder than "reconcile failing" beside it. Status keeps Bulma's solid
- * colours (it computes a readable foreground for both schemes); everything
- * merely informational uses this instead, and reads as quiet in both.
- */
-.tag.naaf-chip {
-  background-color: var(--bulma-background);
-  color: var(--bulma-text);
-  border: 1px solid var(--bulma-border-weak);
-}
-
-.tag.naaf-chip code {
-  background-color: transparent;
-}
-
-/* The default track is one step off the surface and effectively invisible on
- * dark; a meter reading 0 then looks like a broken element rather than a low
- * number. */
-.progress {
-  background-color: var(--bulma-border-weak);
-}
-
-/* --- widgets ------------------------------------------------------------ */
-
-/* Flat. A hairline separates a tile from the page; a drop shadow only pretends
- * the tile is floating above it, and twenty of them on one screen reads as
- * clutter. The border is also what the state colours below have to work with. */
-.box {
-  box-shadow: none;
-  border: 1px solid var(--bulma-border-weak);
-}
-
-/* A tile whose contents are in a warning or fault state colours its edge.
- *
- * The colour is never the only signal — the tile already says what is wrong in
- * words and numbers (the meter reads 92%, the tag says "reconcile failing").
- * This just lets you find that tile without reading the whole page.
- */
-.box.naaf-warn {
-  border-color: var(--naaf-warning);
-}
-
-.box.naaf-alert {
-  border-color: var(--naaf-critical);
-}
-
-/* --- the live indicator ------------------------------------------------- */
-
-.tag.naaf-live {
-  border-color: var(--naaf-good);
-}
-
-.naaf-dot {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-right: 0.45rem;
-  border-radius: 50%;
-  background-color: var(--naaf-good);
-  animation: naaf-pulse 2.4s ease-out infinite;
-}
-
-/* The ring expands and fades rather than the dot itself blinking: a dot that
- * disappears looks like a rendering fault on a page full of live numbers. */
-@keyframes naaf-pulse {
-  0% { box-shadow: 0 0 0 0 var(--naaf-good-glow); }
-  70% { box-shadow: 0 0 0 0.5rem transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-
-/* Anything that pulses forever needs an opt-out; the dot still reads as "live"
- * standing still, because it is green and captioned. */
-@media (prefers-reduced-motion: reduce) {
-  .naaf-dot {
-    animation: none;
-  }
-}
-
-/* --- figures ------------------------------------------------------------ */
-
-/* Proportional figures: tabular-nums gives every digit the width of a zero,
- * which makes a number like 121 look loose at display sizes. */
-.naaf-value {
-  font-size: 1.9rem;
-  font-weight: 600;
-  line-height: 1.15;
-}
-
-.naaf-hero {
-  font-size: 2.6rem;
-  font-weight: 600;
-  line-height: 1.1;
-}
-
-/* Columns of numbers do want to line up. */
-.naaf-num { font-variant-numeric: tabular-nums; }
-
-.naaf-tile { height: 100%; }
-
-/* A wide table stays inside its card instead of scrolling the whole page. */
-.naaf-scroll { overflow-x: auto; }
-
-/* Diagnostic output: remote text, sometimes wide, always long. Wrapping beats a
-   horizontal scrollbar for a traceroute, and a height cap keeps the page usable
-   when curl -v echoes a certificate chain. */
+/* Diagnostic output: remote text, sometimes wide, always long. Wrapping beats
+   a horizontal scrollbar for a traceroute, and a height cap keeps the page
+   usable when curl -v echoes a certificate chain. */
 pre.naaf-log {
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  font: 12px/1.5 var(--font-mono);
+  background: var(--term-bg);
+  color: var(--term-green);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 24rem;
   overflow-y: auto;
 }
 
-/* htmx sets .htmx-request on the element that issued the request for as long as
-   it is in flight. This is the whole of the busy indicator -- no script, and no
-   spinner that keeps spinning after a failure. */
-.naaf-busy { visibility: hidden; }
+.naaf-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-8); }
+.naaf-steps li { display: grid; grid-template-columns: 64px 1fr; gap: var(--space-8); align-items: start; }
+.naaf-steps p { margin: 0; font-size: 12px; }
+
+/* htmx sets .htmx-request on the element that issued the request for as long
+   as it is in flight. This is the whole busy indicator: no script, and nothing
+   that keeps spinning after a failure. */
+.naaf-busy { visibility: hidden; font-size: 11px; color: var(--muted); }
 .htmx-request .naaf-busy,
 .htmx-request.naaf-busy { visibility: visible; }
+
+/* QR codes stay crisp at a whole multiple of the module size. */
+.naaf-qr { width: 216px; height: 216px; }
