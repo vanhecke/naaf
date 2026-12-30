@@ -394,6 +394,19 @@ module Naaf
       s
     end
 
+    # OpenSSH public keys only: type, base64 blob, optional comment. Options
+    # prefixes (`command=`, `restrict`) are refused — AuthorizedKeysCommand
+    # adds the restrictions itself. Blank means revoke.
+    SSH_PUBKEY = /\A(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) ([A-Za-z0-9+\/]+=*)(?: [^\r\n]*)?\z/
+    def param_ssh_pubkey(raw)
+      s = raw.to_s.strip
+      return nil if s.empty?
+      raise ValidationError, "SSH public key must be a single line." if s.include?("\n")
+      m = SSH_PUBKEY.match(s)
+      raise ValidationError, "SSH public key must be an OpenSSH public key (ssh-ed25519, ssh-rsa, or ecdsa-sha2-nistp*)." unless m
+      "#{m[1]} #{m[2]}"
+    end
+
     def optional_wg_key(raw, label: "Preshared key")
       s = raw.to_s.strip
       return nil if s.empty?
@@ -875,7 +888,9 @@ module Naaf
       "split-nodns" => "nodns",
       "full" => "full",
       "split-ws" => "ws",
-      "split-ws-nodns" => "wsnd"
+      "split-ws-nodns" => "wsnd",
+      "split-ssh" => "ssh",
+      "split-ssh-nodns" => "sshnd"
     }.freeze
     FILENAME_STEM_MAX = 15
     def config_filename(hostname, flavor)
@@ -1028,6 +1043,7 @@ module Naaf
           # config they would produce dials a path the server rejects, so the
           # page says so rather than leaving the admin to discover it on a client.
           @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
+          @sshtunnel_needs_wstunnel = ConfigBuilder.sshtunnel? && !ConfigBuilder.wstunnel?
           @quick = [["Add client", "#add-client"]] +
             @clients.first(5).map { |c| [c[:name], "/clients/#{c[:id]}"] }
           view("clients")
@@ -1076,6 +1092,9 @@ module Naaf
             @settings = hub_settings
             @flavors = ConfigBuilder.available_flavors
             @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
+            @sshtunnel_needs_wstunnel = ConfigBuilder.sshtunnel? && !ConfigBuilder.wstunnel?
+            @sshtunnel = ConfigBuilder.sshtunnel?
+            @wstunnel = ConfigBuilder.wstunnel?
             @key_waiting = !peek_oneshot_privkey(id).nil?
             @exposed = Naaf.db[:exposed_ports].where(client_id: id).order(:proto, :port).all
             @forwards = Naaf.db[:port_forwards].where(client_id: id).order(:public_port).all
@@ -1092,12 +1111,26 @@ module Naaf
             @exit_carrier = exit_carried_by(client)
             @quick = [
               ["Download config", "#config"],
+              ["SSH tunnel key", "#ssh-key"],
               ["Expose a service", "#services"],
               ["Forward a port", "#forwards"],
               ["Check a path", "#check"],
               ["All clients", "/clients"]
             ]
             view("client")
+          end
+
+          r.post("ssh-key") do
+            key = param_ssh_pubkey(r.params["ssh_pubkey"])
+            Naaf.db[:clients].where(id: id).update(ssh_pubkey: key)
+            flash["notice"] = key ? "SSH public key saved." : "SSH public key revoked."
+            r.redirect "/clients/#{id}"
+          rescue ValidationError => e
+            flash["error"] = e.message
+            r.redirect "/clients/#{id}"
+          rescue Sequel::UniqueConstraintViolation
+            flash["error"] = "That SSH public key is already assigned to another client."
+            r.redirect "/clients/#{id}"
           end
 
           r.post("delete") do
@@ -1142,12 +1175,12 @@ module Naaf
           end
 
           r.get "qr", String do |flavor|
-            # No QR for a ws flavor, enabled or not. wireguard-apple's parser
-            # allows only privatekey/listenport/address/dns/mtu in [Interface]
-            # and throws interfaceHasUnrecognizedKey for anything else, as does
-            # wireguard-android; a ws config carries PreUp, so every phone
-            # rejects the scan. wg-quick(8) only.
-            r.halt(404) if ConfigBuilder::WS_FLAVORS.include?(flavor)
+            # No QR for a tunneled flavor, enabled or not. wireguard-apple's
+            # parser allows only privatekey/listenport/address/dns/mtu in
+            # [Interface] and throws interfaceHasUnrecognizedKey for anything
+            # else, as does wireguard-android; a ws or ssh config carries
+            # PreUp, so every phone rejects the scan. wg-quick(8) only.
+            r.halt(404) if ConfigBuilder::TUNNEL_FLAVORS.include?(flavor)
             r.halt(404) unless ConfigBuilder.available?(flavor)
             conf = ConfigBuilder.new(Naaf.db, client)
               .render(flavor, private_key: peek_oneshot_privkey(id))

@@ -35,9 +35,15 @@ echo "== shellcheck =="
 # The deploy scripts are a real part of this project — two config-install bugs
 # shipped in them before a live deploy caught them — so lint them like code.
 if need_cmd shellcheck "shellcheck"; then
-  shellcheck -S warning bin/ci deploy.sh deploy/*.sh deploy/provision/*.sh deploy/providers/*/*.sh
+  shellcheck -S warning bin/ci bin/naaf-authorized-keys deploy.sh deploy/*.sh deploy/provision/*.sh deploy/providers/*/*.sh test/*.sh
   echo "shellcheck clean"
 fi
+tick
+
+echo "== sshd -T key case =="
+# OpenSSH 10.0 prints keywords lowercase; 10.6 prints CamelCase. verify.sh
+# has to accept both, and the values still have to match exactly.
+bash test/sshd_t_verify.sh
 tick
 
 echo "== naaf.conf.example =="

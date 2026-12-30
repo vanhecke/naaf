@@ -1,3 +1,12 @@
+<% if @sshtunnel_needs_wstunnel %>
+  <div class="nf-notice nf-notice--error" role="alert"><span>
+    <b>SSH tunnel is enabled but wstunnel is not.</b>
+    split&middot;ssh forwards to the hub's loopback wstunnel listener, so
+    both flags have to be on. Set <span class="nf-mono nf-mono--ink">NAAF_WSTUNNEL_ENABLED=1</span> and deploy,
+    or turn <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED</span> back off.
+  </span></div>
+<% end %>
+
 <% if @wstunnel_unprovisioned %>
   <%= render("partials/wstunnel_notice") %>
 <% end %>

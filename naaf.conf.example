@@ -229,6 +229,24 @@ NAAF_WSTUNNEL_TLS_VERIFY=auto
 # split-ws-nodns config, which never repoints DNS at all).
 NAAF_WSTUNNEL_DNS_RESOLVER=dns://1.1.1.1
 
+# ──────────────────────────────────────────────────────────── SSH tunnel
+# WireGuard datagrams over tcp/22, for networks that pass only SSH or that
+# DPI the TLS WebSocket. Adds split-ssh and split-ssh-nodns. See
+# docs/SSHTUNNEL.md.
+#
+# Off by default. Depends on NAAF_WSTUNNEL_ENABLED=1: the client opens
+# `ssh -L` to this box's loopback and the existing naaf-wstunnel daemon
+# unwraps the datagrams. Enabling this without wstunnel is refused at
+# provision time and at config download.
+#
+# Does not open a new firewall port — tcp/22 is already accepted. The
+# restricted user NAAF_SSHTUNNEL_USER has no shell, no pty, and may
+# forward only to 127.0.0.1:NAAF_WSTUNNEL_PORT. Per-client SSH public
+# keys are pasted on the client page; naaf never generates or stores
+# the private key.
+NAAF_SSHTUNNEL_ENABLED=0
+NAAF_SSHTUNNEL_USER=naaf-tunnel
+
 # ──────────────────────────────────────────────────────────── SOCKS5 proxy
 # A tunnel-only SOCKS5 listen on the hub IP so split clients can send
 # individual apps through the box without a full-tunnel config. Bound only to

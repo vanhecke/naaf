@@ -17,6 +17,12 @@
 # Exits non-zero if any check fails, so it works in a pipeline.
 set -uo pipefail
 
+# OpenSSH 10.0 dumps keywords lowercase; 10.6 dumps CamelCase. Keywords are
+# case-insensitive and arguments are not, so sshd_t_norm lowercases the key
+# only. See deploy/sshd-t.sh.
+# shellcheck source=sshd-t.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sshd-t.sh"
+
 NAAF_CONF="${NAAF_CONF:-/etc/naaf/naaf.conf}"
 # shellcheck source=/dev/null
 [ -f "$NAAF_CONF" ] && { set -a; . "$NAAF_CONF"; set +a; }
@@ -42,6 +48,8 @@ NAAF_CONF="${NAAF_CONF:-/etc/naaf/naaf.conf}"
 : "${NAAF_PROXY_ENABLED:=1}"
 : "${NAAF_PROXY_PORT:=1080}"
 : "${NAAF_PROXY_USER:=naaf-proxy}"
+: "${NAAF_SSHTUNNEL_ENABLED:=0}"
+: "${NAAF_SSHTUNNEL_USER:=naaf-tunnel}"
 
 pass=0; fail=0; warn=0
 # Count files matching a glob. A glob that matches nothing stays literal, so the
@@ -296,6 +304,65 @@ fi
 # someone reached for HTTP-01 — the trailing space keeps 8080 out of the match.
 ck "tcp/80 is never open (ACME is DNS-01)" "0" \
    "$(nft list table inet filter | grep -c 'tcp dport 80 ')"
+
+echo
+echo "── 8b. SSH tunnel ──"
+# tcp/22 is already open for root. This section never inspects or changes
+# /etc/nftables.conf. The assertions are: the restricted user cannot get a
+# shell, cannot forward anywhere but the loopback wstunnel port, and root
+# SSH is still accepted.
+if [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ]; then
+  ck "sshtunnel depends on wstunnel" "1" "$NAAF_WSTUNNEL_ENABLED"
+  ck "tunnel user exists" "yes" \
+     "$(getent passwd "$NAAF_SSHTUNNEL_USER" >/dev/null && echo yes || echo no)"
+  ck "tunnel user shell is nologin" "/usr/sbin/nologin" \
+     "$(getent passwd "$NAAF_SSHTUNNEL_USER" | cut -d: -f7)"
+  ck "tunnel user password is locked" "yes" \
+     "$(passwd -S "$NAAF_SSHTUNNEL_USER" 2>/dev/null | awk '{print ($2=="L"||$2=="NP")?"yes":"no"}')"
+  ck "sshd drop-in present" "yes" \
+     "$([ -f /etc/ssh/sshd_config.d/98-naaf-sshtunnel.conf ] && echo yes || echo no)"
+  ck "authorized-keys command installed" "yes" \
+     "$([ -x /usr/local/sbin/naaf-authorized-keys ] && echo yes || echo no)"
+  ck "sshd -t accepts the running config" "yes" \
+     "$(sshd -t >/dev/null 2>&1 && echo yes || echo no)"
+
+  tun=$(sshd -T -C "user=$NAAF_SSHTUNNEL_USER,host=localhost,addr=127.0.0.1" 2>/dev/null || true)
+  tun=$(printf '%s\n' "$tun" | sshd_t_norm)
+  has "tunnel user: pubkey only" "pubkeyauthentication yes" "$tun"
+  has "tunnel user: no password" "passwordauthentication no" "$tun"
+  has "tunnel user: no tty" "permittty no" "$tun"
+  has "tunnel user: local forwards only" "allowtcpforwarding local" "$tun"
+  has "tunnel user: permitopen is loopback wstunnel" \
+      "permitopen 127.0.0.1:$NAAF_WSTUNNEL_PORT" "$tun"
+  ck "tunnel user: permitopen is a single destination" "1" \
+     "$(printf '%s\n' "$tun" | grep -c '^permitopen ')"
+  has "tunnel user: no agent forwarding" "allowagentforwarding no" "$tun"
+  has "tunnel user: no X11" "x11forwarding no" "$tun"
+
+  # Live refusal: no registered key, so this must not yield a shell or a
+  # session. BatchMode keeps it from hanging on a password prompt.
+  live=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=5 "$NAAF_SSHTUNNEL_USER@127.0.0.1" 'echo SHELL_OK' 2>/dev/null || true)
+  ck "tunnel user cannot get a shell" "0" "$(printf '%s' "$live" | grep -c SHELL_OK)"
+
+  # Root SSH is the deploy path. Effective config for root must still allow
+  # public-key login; a drop-in that flipped PermitRootLogin to no would
+  # lock the next deploy out.
+  root_t=$(sshd -T -C "user=root,host=localhost,addr=127.0.0.1" 2>/dev/null || true)
+  root_t=$(printf '%s\n' "$root_t" | sshd_t_norm)
+  ck "root SSH still allows pubkey" "yes" \
+     "$(printf '%s\n' "$root_t" | grep -q '^pubkeyauthentication yes' && echo yes || echo no)"
+  ck "root SSH is not disabled" "yes" \
+     "$(printf '%s\n' "$root_t" | grep -Eq '^permitrootlogin (yes|without-password|prohibit-password)' && echo yes || echo no)"
+  ck "sshd is active" "active" "$(systemctl is-active ssh 2>/dev/null)"
+else
+  note "SSH tunnel disabled" "NAAF_SSHTUNNEL_ENABLED=$NAAF_SSHTUNNEL_ENABLED"
+  ck "sshd drop-in absent" "yes" \
+     "$([ ! -f /etc/ssh/sshd_config.d/98-naaf-sshtunnel.conf ] && echo yes || echo no)"
+fi
+# In both branches: the base firewall still has tcp/22, and this feature
+# never writes that file.
+has "base firewall still allows tcp/22" "tcp dport 22" "$(nft list table inet filter)"
 
 echo
 echo "── 9. certificates ──"

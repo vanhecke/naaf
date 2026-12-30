@@ -300,7 +300,7 @@ sudo sqlite3 /var/lib/naaf/naaf.db 'select client_id, cidr from extra_routes;'
 ```
 
 `0.0.0.0/0`, a `/1`, or the hosting provider's own block are the usual culprits.
-Remove it on the **Routes** page, or add a more specific route for the endpoint
+Remove it on the **routing** page, or add a more specific route for the endpoint
 out the physical interface on the client.
 
 **D · TLS verify / SNI mismatch.** The client log names it and the server
@@ -385,6 +385,77 @@ the pidfile went missing before `PostDown` ran and the relay outlived the
 interface; kill it by hand. An orphan holding `127.0.0.1:51820` breaks every
 later `up` on that machine, which is why the guard refuses a second `up` rather
 than letting the two configs overwrite each other's pidfile.
+
+---
+
+## 1a-ssh. Playbook: a `split-ssh` client will not connect
+
+Only for the two `ssh` flavors — WireGuard carried over SSH, then through
+the same wstunnel unwrap as `split-ws` ([`SSHTUNNEL.md`](SSHTUNNEL.md)).
+Once datagrams reach the kernel's WireGuard listener, §1 applies unchanged.
+
+**The first handshake can take up to 5 seconds**, same as `split-ws`. Zero
+handshakes after ~15 seconds is a real fault.
+
+### Server side
+
+```bash
+# both flags must be on
+grep -E 'NAAF_(WS|SSH)TUNNEL_ENABLED' /etc/naaf/naaf.conf
+systemctl is-active naaf-wstunnel ssh
+sshd -T -C user=naaf-tunnel,host=localhost,addr=127.0.0.1 | grep -E 'permitopen|allowtcpforwarding|permittty'
+sudo sqlite3 /var/lib/naaf/naaf.db 'select name,enabled,ssh_pubkey from clients;'
+```
+
+- **`NAAF_SSHTUNNEL_ENABLED` is not 1** → the flavors are not offered.
+- **wstunnel is off or inactive** → 67 refuses to provision, and a download
+  is a 500. Enable wstunnel first ([`WSTUNNEL.md`](WSTUNNEL.md)).
+- **Client row has no `ssh_pubkey`** → paste the public key on `/clients/<id>`.
+- **Client is disabled** → `AuthorizedKeysCommand` emits no key for it.
+- **`permitopen` is not `127.0.0.1:<wstunnel port>`** → re-run
+  `./deploy.sh --step 67-sshtunnel` after `--sync`.
+- **Root SSH failed after a deploy** → 67 validates with `sshd -t` and rolls
+  the drop-in back. If you edited sshd by hand, restore
+  `/etc/ssh/sshd_config.d/98-naaf-sshtunnel.conf` from the last good copy or
+  delete it and `sshd -t && systemctl reload ssh`. The provider serial
+  console is the way back in if reload already locked you out.
+
+A 500 on the ssh config download is one of: SSH flag off is a 404; missing
+client SSH key; wstunnel not provisioned (path prefix); the hub ed25519
+host key unreadable (`/etc/ssh/ssh_host_ed25519_key.pub`); a route that
+would capture the transport; or the same TLS refusals as `split-ws`. The
+message is in `journalctl -u naaf`. A 500 does not burn the one-shot
+WireGuard private key.
+
+### Client side
+
+```bash
+sudo tail -n 50 /var/log/naaf-sshtunnel.log
+sudo tail -n 50 /var/log/naaf-wstunnel.log
+ls -l /etc/wireguard/naaf-sshtunnel
+cat /var/run/naaf-sshtunnel-18443.pid /var/run/naaf-wstunnel-51820.pid
+sudo wg show
+```
+
+- **`SSH identity … is missing`** → install the private key at
+  `/etc/wireguard/naaf-sshtunnel`, mode 0600, owned by root. §3.2 of
+  [`SSHTUNNEL.md`](SSHTUNNEL.md).
+- **`Permission denied (publickey)`** → the public half is not on the
+  client row, the client is disabled, or the private key does not match.
+- **`Host key verification failed`** → the hub host key no longer matches
+  the pin in the config. Re-download after a host-key rotation, or you
+  are not talking to this hub.
+- **`no matching key exchange method found`** → the client `ssh` is
+  older than OpenSSH 9.0, or cannot offer the hybrid PQ algorithms the
+  hook requires. [`SSHTUNNEL.md` §3.4b](SSHTUNNEL.md).
+- **`administratively prohibited` / forward refused** → the drop-in's
+  `PermitOpen` does not match the port the hook asked for, or wstunnel is
+  not listening on loopback.
+- **SSH up, wstunnel log shows TLS errors** → same TLS/SNI playbook as
+  §1a.D. The ssh flavor always sets `--tls-sni-override` because it dials
+  `127.0.0.1`.
+- **`a naaf SSH tunnel is already running`** → take the other ssh or ws
+  config down first.
 
 ---
 
@@ -486,7 +557,7 @@ Three things that look like DNS and are not:
   purpose: with no peer and no route, keeping them would turn an ordinary
   upstream answer into a guaranteed hang. Re-enabling the site restores them.
 
-`split·nodns` clients never use this resolver and are unaffected by any of it.
+`split·nodns`, `split·ws·nodns` and `split·ssh·nodns` clients never use this resolver and are unaffected by any of it.
 
 ---
 
@@ -524,7 +595,7 @@ ip route get 1.1.1.1 from 10.8.0.2 iif wg0
 on wg0 peer-set drift, and treating "an enabled exit with no `exit_dump`" as
 drift cannot tell a deleted interface from an older helper that never sends
 the key — it would `apply!` forever on exactly the box that is supposed to
-degrade silently. Recovery is `POST /apply` (navbar **Re-apply state**) or
+degrade silently. Recovery is `POST /apply` (hub sidebar **Re-apply state**) or
 `systemctl restart naaf` (`bin/naaf` applies at startup).
 
 **3. Is nft masquerading onto wg-exit?**

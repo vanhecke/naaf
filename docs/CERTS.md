@@ -83,7 +83,7 @@ dot: `..` is still path traversal and is still refused, as are `.`, `-x` and
 `60-certs.sh` is a normal provisioning step:
 
 ```
-05-swap 10-packages 20-system 30-ruby 40-app 45-litestream 50-bringup 60-certs 65-wstunnel 66-socks
+05-swap 10-packages 20-system 30-ruby 40-app 45-litestream 50-bringup 60-certs 65-wstunnel 66-socks 67-sshtunnel
 ```
 
 **It runs after `50-bringup`, and that ordering is load-bearing.** The name a

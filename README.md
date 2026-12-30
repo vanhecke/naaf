@@ -18,6 +18,7 @@ database, pushed through a small root helper.
 - [DNS](#dns)
 - [Internet exit](#internet-exit)
 - [wstunnel](#wstunnel)
+- [SSH tunnel](#ssh-tunnel)
 - [SOCKS5 proxy](#socks5-proxy)
 - [Certificates](#certificates)
 - [Dashboard and peer status](#dashboard-and-peer-status)
@@ -102,7 +103,7 @@ its routes, a path check, and its danger zone.
 |---|---|---|
 | Status | `GET /` | Nothing stored. Live fragments; see [Dashboard](#dashboard-and-peer-status). |
 | Clients | `/clients` | `clients`. The list and the add form. |
-| Client | `/clients/:id` | One client: config downloads and QR, exposed services, port forwards, routes, a path check, enable and delete. |
+| Client | `/clients/:id` | One client: config downloads and QR, SSH public key, exposed services, port forwards, routes, a path check, enable and delete. |
 | Sites | `/sites` | `sites`. The list and the add form. |
 | Site | `/sites/:id` | One site: the remote `[Peer]` values, `site_networks`, site-owned `dns_forwarders`, edit, enable and delete. |
 | Access | `/access` | `exposed_ports` (spoke-to-spoke allow-list) and `port_forwards` (WAN DNAT), across all clients. |
@@ -137,7 +138,8 @@ leaves a download. After the download the only recovery is to delete the client
 and add it again.
 
 Each client row shows the name, `<hostname>.<dns_domain>`, the VPN address,
-enabled or disabled, last handshake, and a truncated public key. Disable
+enabled or disabled, last handshake, and the services and forwards it opens.
+The WireGuard public key and the SSH public key live on `/clients/:id`. Disable
 removes the peer from `wg0` on the next apply. A disabled client is not a
 kernel peer. The client whose VPN address is the internet exit's endpoint
 cannot be deleted, and cannot be disabled while that exit is enabled: IPAM
@@ -146,9 +148,10 @@ would give the address to someone else and the exit would dial them.
 ## Config flavors
 
 `GET /clients/:id/config/:flavor` returns a `wg-quick` file. Unknown flavors
-are 404. The five flavors are `split`, `split-nodns`, `full`, `split-ws`, and
-`split-ws-nodns`. The two `ws` flavors are listed only when
-`NAAF_WSTUNNEL_ENABLED=1`.
+are 404. The flavors are `split`, `split-nodns`, `full`, `split-ws`,
+`split-ws-nodns`, `split-ssh`, and `split-ssh-nodns`. The two `ws` flavors
+are listed only when `NAAF_WSTUNNEL_ENABLED=1`. The two `ssh` flavors are
+listed only when `NAAF_SSHTUNNEL_ENABLED=1` (which also requires wstunnel).
 
 | Flavor | `AllowedIPs` | `DNS` | Transport |
 |---|---|---|---|
@@ -157,29 +160,33 @@ are 404. The five flavors are `split`, `split-nodns`, `full`, `split-ws`, and
 | `full` | `0.0.0.0/0` | `settings.server_ip` | same as `split` |
 | `split-ws` | same as `split` | `settings.server_ip` | local `wstunnel` to TCP `NAAF_WSTUNNEL_PORT`; WireGuard endpoint `127.0.0.1:51820`; MTU 1280 |
 | `split-ws-nodns` | same as `split` | omitted | same as `split-ws` |
+| `split-ssh` | same as `split` | `settings.server_ip` | SSH local forward to the hub, then local `wstunnel` to the forwarded port; WireGuard endpoint `127.0.0.1:51820`; MTU 1280 |
+| `split-ssh-nodns` | same as `split` | omitted | same as `split-ssh` |
 
 `split` does not send internet traffic to the hub. Per-app egress for a split
 client is the [SOCKS5 proxy](#socks5-proxy). `full` sends everything through
 the hub; with an [internet exit](#internet-exit) enabled, that traffic leaves
 via `wg-exit` instead of WAN masquerade.
 
-The Clients page shows one QR button, for `split`. `GET /clients/:id/qr/:flavor`
-also renders `split-nodns` and `full` as inline SVG (`rqrcode`). Both `ws`
-flavors return 404: their `PreUp` / `PostDown` hooks make the iOS and Android
-WireGuard apps reject the file. They are `wg-quick(8)` only. There is no
-full-tunnel-over-wstunnel flavor. `AllowedIPs = 0.0.0.0/0`, or any extra route
-that covers the endpoint address, would capture wstunnel's own TCP session.
-`audit_transport_capture` raises for the `ws` flavors and logs a warning for
-plain `split`.
+The client page shows a QR button for `split`, `split-nodns`, and `full`.
+`GET /clients/:id/qr/:flavor` renders those three as inline SVG (`rqrcode`).
+The `ws` and `ssh` flavors return 404: their `PreUp` / `PostDown` hooks make
+the iOS and Android WireGuard apps reject the file. They are `wg-quick(8)`
+only. There is no full-tunnel-over-tunnel flavor. `AllowedIPs = 0.0.0.0/0`,
+or any extra route that covers the endpoint address, would capture the
+transport's own TCP session. `audit_transport_capture` raises for the `ws`
+and `ssh` flavors and logs a warning for plain `split`.
 
 `wg-quick` takes the interface name from the basename and refuses anything
 outside 15 characters before `.conf`. Downloads are `<host>-split.conf`,
-`<host>-nodns.conf`, `<host>-full.conf`, `<host>-ws.conf`, and
-`<host>-wsnd.conf`, with the hostname truncated so the stem fits.
+`<host>-nodns.conf`, `<host>-full.conf`, `<host>-ws.conf`, `<host>-wsnd.conf`, `<host>-ssh.conf`,
+and `<host>-sshnd.conf`, with the hostname truncated so the stem fits.
 
 While `NAAF_WSTUNNEL_ENABLED=1` but `65-wstunnel` has not written
-`/etc/naaf/wstunnel.env`, `/clients` shows a banner and still offers the `ws`
-buttons. Every file they would produce dials a path the server rejects.
+`/etc/naaf/wstunnel.env`, `/clients` and `/clients/:id` show a banner and
+still offer the `ws` downloads. Every file they would produce dials a path
+the server rejects. If `NAAF_SSHTUNNEL_ENABLED=1` but wstunnel is off,
+`/clients` shows a banner and the `ssh` flavors are not offered.
 
 ## Sites and routed subnets
 
@@ -205,10 +212,10 @@ Masquerade is off unless the remote will not put `wg_subnet` in its
 networks. Return connections from the LAN then see the hub's assigned address,
 not the laptop.
 
-`/extra-routes` is the other half of split routing. A row with `client_id`
+`/routing` is the other half of split routing. A row with `client_id`
 NULL applies to every client; a row bound to one client applies only to that
 client. The page lists site networks so the split set is visible in one place;
-those rows are edited on `/sites`. Disabled sites still show there, marked
+those rows are edited on `/sites/:id`. Disabled sites still show there, marked
 disabled, and are omitted from the rendered `AllowedIPs`.
 
 A site can also name a DNS server and a list of domains. Those become
@@ -227,7 +234,7 @@ Spoke-to-spoke forwarding is default-deny in the `inet naaf` forward chain.
 5. traffic to or from `site_nets`
 6. `counter drop`
 
-`/exposed-ports` fills those sets. A row is one client, `tcp` or `udp`, and a
+`/access` fills those sets. A row is one client, `tcp` or `udp`, and a
 single port or an inclusive range (`8000-8100`). Ranges that share a start, or
 that overlap an existing range for the same client and protocol, are refused.
 Deleting a client cascades its exposed ports. A disabled client's ports are
@@ -239,7 +246,7 @@ the explicit spoke-to-spoke rule.
 
 ## Port forwards
 
-`/port-forwards` is inbound DNAT from `settings.wan_interface` to a client's
+`/access` is inbound DNAT from `settings.wan_interface` to a client's
 VPN address. Each row is a public port, `tcp` or `udp`, a target port, and an
 enabled flag. The public port is unique per protocol. Disabled rows stay in
 the database and emit no rule.
@@ -297,7 +304,7 @@ seconds). `UpstreamTimeout` is an `Exception`, not a `StandardError`, so the
 resolver's own `rescue` does not swallow it and then retry on TCP with no
 deadline. A timeout is counted as `upstream_fail`.
 
-`split-nodns` and `split-ws-nodns` never point the client at this resolver.
+`split-nodns`, `split-ws-nodns` and `split-ssh-nodns` never point the client at this resolver.
 
 ## Internet exit
 
@@ -379,6 +386,24 @@ own DNS exists.
 Packet path, client install, and the firewall reload that enabling the flag
 causes: [docs/WSTUNNEL.md](docs/WSTUNNEL.md). A `split-ws` client that will
 not connect: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §1a.
+
+## SSH tunnel
+
+Off unless `NAAF_SSHTUNNEL_ENABLED=1`. Requires `NAAF_WSTUNNEL_ENABLED=1`.
+The flag, the restricted user `naaf-tunnel`, the sshd drop-in, and the two
+client flavors appear together. tcp/22 is already open; this feature does
+not write `/etc/nftables.conf`.
+
+The client `PreUp` opens `ssh -N -L` to the hub as `naaf-tunnel`, then runs
+the same local wstunnel client the `ws` flavors use, pointed at the
+forwarded loopback port. Per-client SSH public keys are pasted on
+`/clients/:id`. `AuthorizedKeysCommand` reads `naaf.db`; disabling or
+deleting the client removes the login. naaf never generates or stores SSH
+private keys. The helper vocabulary is unchanged.
+
+Packet path, client setup, and the sshd safety rules:
+[docs/SSHTUNNEL.md](docs/SSHTUNNEL.md). A `split-ssh` client that will not
+connect: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §1a-ssh.
 
 ## SOCKS5 proxy
 
@@ -516,8 +541,9 @@ the Ruby version.
 
 Provisioning order: `05-swap`, `10-packages`, `20-system`, `30-ruby`,
 `40-app`, `45-litestream`, `50-bringup`, `60-certs`, `65-wstunnel`,
-`66-socks`. `45-litestream` and `65-wstunnel` no-op unless their enable flag
-is `1`. `66-socks` no-ops when `NAAF_PROXY_ENABLED=0`. `50-bringup` generates
+`66-socks`, `67-sshtunnel`. `45-litestream`, `65-wstunnel` and `67-sshtunnel`
+no-op unless their enable flag is `1`. `67-sshtunnel` also requires
+wstunnel. `66-socks` no-ops when `NAAF_PROXY_ENABLED=0`. `50-bringup` generates
 the server keypair once, guarded on `settings.server_pubkey`, which is why a
 re-deploy does not ask for the admin password again and why restoring a
 database first keeps the old identity. Ruby comes from `rv` as a
@@ -601,7 +627,7 @@ ruleset; `systemctl restart naaf` or `POST /apply` puts the table back.
 When a client cannot handshake, tunnel DNS times out, or full-tunnel TCP dies,
 start with [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). The dashboard
 packet-pipeline strip charts the same UDP-delivery check that playbook uses.
-Other sections there: `split-ws` (§1a), sites (§1b), an exit that runs through
+Other sections there: `split-ws` (§1a), `split-ssh` (§1a-ssh), sites (§1b), an exit that runs through
 a client (§1c), and a second spoke on the same box in a network namespace (§2).
 
 ## Development
@@ -670,6 +696,8 @@ provision time:
   `NAAF_WSTUNNEL_PORT`, `NAAF_WSTUNNEL_SNI`, `NAAF_WSTUNNEL_TLS_VERIFY`,
   `NAAF_WSTUNNEL_DNS_RESOLVER`. The path prefix is
   `/etc/naaf/wstunnel.env`, not a key here.
+- SSH tunnel: `NAAF_SSHTUNNEL_ENABLED`, `NAAF_SSHTUNNEL_USER`. Requires
+  wstunnel.
 - Proxy: `NAAF_PROXY_ENABLED`, `NAAF_PROXY_PORT`, `NAAF_PROXY_USER`.
 - Certificates: `NAAF_CERT_DIR`, `NAAF_ACME_ENABLED`, `NAAF_ACME_EMAIL`,
   `NAAF_ACME_SERVER`, `NAAF_ACME_DNS_API`, `NAAF_ACME_CHALLENGE_ALIAS`,
@@ -698,7 +726,7 @@ lib/naaf/metrics/       rings, /proc, DNS counters, peer stats, SSE hub
 db/schema.rb            settings, clients, exposed_ports, port_forwards,
                         dns_records, dns_forwarders, extra_routes, sites,
                         site_networks, exits
-views/                  ERB pages and the five client-config templates
+views/                  ERB pages and the client-config templates
 vendor/                 naaf-ds.css, htmx.min.js, htmx-ext-sse.min.js, naaf.css
 test/                   sus tests
 deploy.sh               the one deploy command
@@ -708,6 +736,7 @@ docs/BACKUP.md          snapshots, Litestream, restore, migration
 docs/CERTS.md           certificate store and DNS-01
 docs/EXIT.md            internet exit through one of this hub's clients
 docs/PROXY.md           SOCKS5 proxy
-docs/TROUBLESHOOTING.md handshake, DNS, full-tunnel, ws, sites, exit
+docs/TROUBLESHOOTING.md handshake, DNS, full-tunnel, ws, ssh, sites, exit
+docs/SSHTUNNEL.md       SSH transport (depends on wstunnel)
 docs/WSTUNNEL.md        TLS WebSocket transport
 ```

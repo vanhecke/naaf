@@ -55,6 +55,7 @@
       <p class="nf-small">Switched in <span class="nf-mono nf-mono--ink">naaf.conf</span>; shown here so you know what this box offers.</p>
       <% features = [
            ["wstunnel", Naaf::ConfigBuilder.wstunnel?],
+           ["SSH tunnel", Naaf::ConfigBuilder.sshtunnel?],
            ["SOCKS5 proxy", !@proxy.nil?],
            ["diagnostics", Naaf::Diagnostics.enabled?],
            ["live dashboard push", Naaf::Config.bool("NAAF_METRICS_SSE")],

@@ -2,17 +2,30 @@
 <% word, tone = peer_state(c) %>
 <% here = "/clients/#{c[:id]}" %>
 <%# One row per flavor the box can hand out. The ws pair appear only when
-    NAAF_WSTUNNEL_ENABLED=1. QR is offered for the three flavors a phone app
-    accepts; the ws flavors carry PreUp hooks the mobile apps reject. %>
+    NAAF_WSTUNNEL_ENABLED=1; the ssh pair only when that flag and
+    NAAF_SSHTUNNEL_ENABLED=1 are both on. QR is offered for the three flavors
+    a phone app accepts; the tunneled flavors carry PreUp hooks the mobile
+    apps reject. %>
 <% modes = {
      "split" => ["Split tunnel", "The VPN, sites and routes go through the hub; everything else stays local. DNS through the hub."],
      "split-nodns" => ["Split tunnel, no DNS", "Same routes; the device keeps its own resolver."],
      "full" => ["Full tunnel", "All traffic goes through the hub" + (Naaf.db[:exits].where(enabled: true).count.positive? ? " and leaves through the internet exit." : " and leaves through its WAN.")],
      "split-ws" => ["Split over wstunnel", "Split tunnel carried over TLS on TCP. wg-quick only."],
-     "split-ws-nodns" => ["Split over wstunnel, no DNS", "The same, keeping the device's resolver. wg-quick only."]
+     "split-ws-nodns" => ["Split over wstunnel, no DNS", "The same, keeping the device's resolver. wg-quick only."],
+     "split-ssh" => ["Split over SSH", "Split tunnel carried over SSH, then wstunnel. wg-quick only."],
+     "split-ssh-nodns" => ["Split over SSH, no DNS", "The same, keeping the device's resolver. wg-quick only."]
    } %>
 
 <p class="naaf-crumb"><a href="/clients">clients</a> &rsaquo; <%= h(c[:name]) %></p>
+
+<% if @sshtunnel_needs_wstunnel %>
+  <div class="nf-notice nf-notice--error" role="alert"><span>
+    <b>SSH tunnel is enabled but wstunnel is not.</b>
+    split&middot;ssh forwards to the hub's loopback wstunnel listener, so
+    both flags have to be on. Set <span class="nf-mono nf-mono--ink">NAAF_WSTUNNEL_ENABLED=1</span> and deploy,
+    or turn <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED</span> back off.
+  </span></div>
+<% end %>
 
 <% if @wstunnel_unprovisioned %>
   <%= render("partials/wstunnel_notice") %>
@@ -43,12 +56,48 @@
         </dd>
       <% end %>
       <dt>Public key</dt><dd class="nf-mono naaf-keyline"><%= h(c[:pubkey]) %></dd>
+      <dt>SSH public key</dt>
+      <dd>
+        <% if c[:ssh_pubkey].to_s.empty? %>
+          <span class="nf-small">none — paste one below to enable split&middot;ssh</span>
+        <% else %>
+          <span class="nf-mono naaf-keyline"><%= h(c[:ssh_pubkey]) %></span>
+        <% end %>
+      </dd>
     </dl>
     <% if @peer && !@peer[:rx_series].to_a.empty? %>
       <div class="naaf-after">
         <%= svg.sparkline(@peer[:rx_series], height: 28, label: "#{c[:name]} inbound throughput") %>
       </div>
     <% end %>
+  </div>
+</section>
+
+<section class="nf-box nf-box--plain" id="ssh-key">
+  <h2 class="nf-box__title">SSH tunnel key</h2>
+  <div class="nf-box__body naaf-stack">
+    <% unless @sshtunnel && @wstunnel %>
+      <div class="nf-notice nf-notice--info" role="status"><span>
+        The SSH transport is offered only when
+        <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED=1</span> and
+        <span class="nf-mono nf-mono--ink">NAAF_WSTUNNEL_ENABLED=1</span>.
+        A key saved now is kept and becomes usable when both flags are on.
+      </span></div>
+    <% end %>
+    <p class="naaf-intro">
+      Paste this client's SSH <em>public</em> key. Naaf never generates or stores
+      the private key. Disabling or deleting the client removes the login.
+      See <span class="nf-mono nf-mono--ink">docs/SSHTUNNEL.md</span>.
+    </p>
+    <form method="post" action="/clients/<%= c[:id] %>/ssh-key" class="naaf-form">
+      <%= csrf_tag("/clients/#{c[:id]}/ssh-key") %>
+      <label class="nf-field">
+        <span class="nf-field__label">SSH public key</span>
+        <textarea class="nf-textarea nf-mono nf-mono--ink" name="ssh_pubkey" rows="3" placeholder="ssh-ed25519 AAAA… comment"><%= h(c[:ssh_pubkey].to_s) %></textarea>
+        <span class="nf-field__hint">Leave blank and save to revoke. The matching private key stays on the client.</span>
+      </label>
+      <div class="nf-btnrow"><button class="nf-btn nf-btn--primary" type="submit">Save SSH key</button></div>
+    </form>
   </div>
 </section>
 
@@ -67,7 +116,7 @@
               <td class="nf-small"><%= h(what) %></td>
               <td class="nf-actions">
                 <a class="nf-btn nf-btn--sm" href="/clients/<%= c[:id] %>/config/<%= f %>">Download <%= h(config_filename(c[:hostname], f)) %></a>
-                <% unless Naaf::ConfigBuilder::WS_FLAVORS.include?(f) %>
+                <% unless Naaf::ConfigBuilder::TUNNEL_FLAVORS.include?(f) %>
                   <a class="nf-btn nf-btn--sm" href="/clients/<%= c[:id] %>/qr/<%= f %>" target="_blank" rel="noopener">QR</a>
                 <% end %>
               </td>
