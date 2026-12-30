@@ -17,6 +17,12 @@
 # Exits non-zero if any check fails, so it works in a pipeline.
 set -uo pipefail
 
+# OpenSSH 10.0 dumps keywords lowercase; 10.6 dumps CamelCase. Keywords are
+# case-insensitive and arguments are not, so sshd_t_norm lowercases the key
+# only. See deploy/sshd-t.sh.
+# shellcheck source=sshd-t.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sshd-t.sh"
+
 NAAF_CONF="${NAAF_CONF:-/etc/naaf/naaf.conf}"
 # shellcheck source=/dev/null
 [ -f "$NAAF_CONF" ] && { set -a; . "$NAAF_CONF"; set +a; }
@@ -321,6 +327,7 @@ if [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ]; then
      "$(sshd -t >/dev/null 2>&1 && echo yes || echo no)"
 
   tun=$(sshd -T -C "user=$NAAF_SSHTUNNEL_USER,host=localhost,addr=127.0.0.1" 2>/dev/null || true)
+  tun=$(printf '%s\n' "$tun" | sshd_t_norm)
   has "tunnel user: pubkey only" "pubkeyauthentication yes" "$tun"
   has "tunnel user: no password" "passwordauthentication no" "$tun"
   has "tunnel user: no tty" "permittty no" "$tun"
@@ -342,6 +349,7 @@ if [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ]; then
   # public-key login; a drop-in that flipped PermitRootLogin to no would
   # lock the next deploy out.
   root_t=$(sshd -T -C "user=root,host=localhost,addr=127.0.0.1" 2>/dev/null || true)
+  root_t=$(printf '%s\n' "$root_t" | sshd_t_norm)
   ck "root SSH still allows pubkey" "yes" \
      "$(printf '%s\n' "$root_t" | grep -q '^pubkeyauthentication yes' && echo yes || echo no)"
   ck "root SSH is not disabled" "yes" \
