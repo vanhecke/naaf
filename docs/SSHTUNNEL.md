@@ -261,9 +261,10 @@ whose `ssh` predates mlkem needs 9.9. This is client-side only:
 `KexAlgorithms` is not permitted inside a `Match` block, and the hub
 sshd drop-in is unchanged.
 
-Host and user keys stay **ed25519**. Debian 13's OpenSSH 10.0 has no
-ML-DSA key types, so the pin in §3.4a and the key you paste in §3.2
-are the same algorithms as before.
+Host and user keys stay **ed25519**. The hub may run OpenSSH 10.6 from
+trixie-backports, which has an `ssh-mldsa44-ed25519` host key, while the
+split-ssh pin stays ed25519 for client compatibility. The pin in §3.4a
+and the key you paste in §3.2 are that algorithm.
 
 WireGuard's own post-quantum layer is the **preshared key** already
 emitted on every flavor, including `split-ssh`. The SSH KEX restriction
