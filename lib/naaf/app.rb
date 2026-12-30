@@ -294,6 +294,19 @@ module Naaf
       s
     end
 
+    # OpenSSH public keys only: type, base64 blob, optional comment. Options
+    # prefixes (`command=`, `restrict`) are refused — AuthorizedKeysCommand
+    # adds the restrictions itself. Blank means revoke.
+    SSH_PUBKEY = /\A(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) ([A-Za-z0-9+\/]+=*)(?: [^\r\n]*)?\z/
+    def param_ssh_pubkey(raw)
+      s = raw.to_s.strip
+      return nil if s.empty?
+      raise ValidationError, "SSH public key must be a single line." if s.include?("\n")
+      m = SSH_PUBKEY.match(s)
+      raise ValidationError, "SSH public key must be an OpenSSH public key (ssh-ed25519, ssh-rsa, or ecdsa-sha2-nistp*)." unless m
+      "#{m[1]} #{m[2]}"
+    end
+
     def optional_wg_key(raw, label: "Preshared key")
       s = raw.to_s.strip
       return nil if s.empty?
@@ -775,7 +788,9 @@ module Naaf
       "split-nodns" => "nodns",
       "full" => "full",
       "split-ws" => "ws",
-      "split-ws-nodns" => "wsnd"
+      "split-ws-nodns" => "wsnd",
+      "split-ssh" => "ssh",
+      "split-ssh-nodns" => "sshnd"
     }.freeze
     FILENAME_STEM_MAX = 15
     def config_filename(hostname, flavor)
@@ -925,6 +940,7 @@ module Naaf
           # they would produce dials a path the server rejects, so the page says
           # so rather than leaving the admin to discover it on a client.
           @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
+          @sshtunnel_needs_wstunnel = ConfigBuilder.sshtunnel? && !ConfigBuilder.wstunnel?
           @proxy = ConfigBuilder.proxy_listen(@settings[:server_ip])
           view("clients")
         end
@@ -960,6 +976,19 @@ module Naaf
 
         r.on Integer do |id|
           client = Naaf.db[:clients][id: id] || r.halt(404)
+
+          r.post("ssh-key") do
+            key = param_ssh_pubkey(r.params["ssh_pubkey"])
+            Naaf.db[:clients].where(id: id).update(ssh_pubkey: key)
+            flash["notice"] = key ? "SSH public key saved." : "SSH public key revoked."
+            r.redirect "/clients/#{id}"
+          rescue ValidationError => e
+            flash["error"] = e.message
+            r.redirect "/clients/#{id}"
+          rescue Sequel::UniqueConstraintViolation
+            flash["error"] = "That SSH public key is already assigned to another client."
+            r.redirect "/clients/#{id}"
+          end
 
           r.post("delete") do
             if exit_carried_by(client)
@@ -1007,12 +1036,20 @@ module Naaf
             # and throws interfaceHasUnrecognizedKey for anything else, as does
             # wireguard-android; a ws config carries PreUp, so every phone
             # rejects the scan. wg-quick(8) only.
-            r.halt(404) if ConfigBuilder::WS_FLAVORS.include?(flavor)
+            r.halt(404) if ConfigBuilder::TUNNEL_FLAVORS.include?(flavor)
             r.halt(404) unless ConfigBuilder.available?(flavor)
             conf = ConfigBuilder.new(Naaf.db, client)
               .render(flavor, private_key: peek_oneshot_privkey(id))
             response["Content-Type"] = "image/svg+xml"
             RQRCode::QRCode.new(conf, level: :l).as_svg(use_path: true, viewbox: true)
+          end
+
+          r.get true do
+            @client = client
+            @settings = Naaf.settings
+            @sshtunnel = ConfigBuilder.sshtunnel?
+            @wstunnel = ConfigBuilder.wstunnel?
+            view("client")
           end
         end
       end

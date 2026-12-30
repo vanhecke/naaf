@@ -35,7 +35,7 @@ echo "== shellcheck =="
 # The deploy scripts are a real part of this project — two config-install bugs
 # shipped in them before a live deploy caught them — so lint them like code.
 if need_cmd shellcheck "shellcheck"; then
-  shellcheck -S warning bin/ci deploy.sh deploy/*.sh deploy/provision/*.sh deploy/providers/*/*.sh
+  shellcheck -S warning bin/ci bin/naaf-authorized-keys deploy.sh deploy/*.sh deploy/provision/*.sh deploy/providers/*/*.sh
   echo "shellcheck clean"
 fi
 tick

@@ -1,0 +1,66 @@
+<div class="level">
+  <div class="level-left">
+    <h1 class="title level-item"><%= h(@client[:name]) %></h1>
+  </div>
+  <div class="level-right">
+    <a class="button level-item" href="/clients">Back to clients</a>
+  </div>
+</div>
+
+<table class="table">
+  <tbody>
+    <tr><th>Hostname</th><td><code><%= h(@client[:hostname]) %>.<%= h(@settings[:dns_domain]) %></code></td></tr>
+    <tr><th>VPN IP</th><td><code><%= h(@client[:wg_ip]) %></code></td></tr>
+    <tr>
+      <th>Status</th>
+      <td>
+        <% if @client[:enabled] %>
+          <span class="tag is-success">enabled</span>
+        <% else %>
+          <span class="tag naaf-chip">disabled</span>
+        <% end %>
+      </td>
+    </tr>
+    <tr><th>WireGuard public key</th><td><code><%= h(@client[:pubkey]) %></code></td></tr>
+    <tr>
+      <th>SSH public key</th>
+      <td>
+        <% if @client[:ssh_pubkey].to_s.empty? %>
+          <span class="has-text-grey">none — paste one below to enable split·ssh</span>
+        <% else %>
+          <code><%= h(@client[:ssh_pubkey]) %></code>
+        <% end %>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 class="title is-5">SSH tunnel key</h2>
+<% unless @sshtunnel && @wstunnel %>
+  <div class="notification">
+    The SSH transport is offered only when
+    <code>NAAF_SSHTUNNEL_ENABLED=1</code> and
+    <code>NAAF_WSTUNNEL_ENABLED=1</code>.
+    A key saved now is kept and becomes usable when both flags are on.
+  </div>
+<% end %>
+<p class="mb-3">
+  Paste this client's SSH <em>public</em> key. Naaf never generates or stores
+  the private key. Disabling or deleting the client removes the login.
+  See <code>docs/SSHTUNNEL.md</code>.
+</p>
+<form method="post" action="/clients/<%= @client[:id] %>/ssh-key">
+  <%= csrf_tag("/clients/#{@client[:id]}/ssh-key") %>
+  <div class="field">
+    <label class="label">SSH public key</label>
+    <div class="control">
+      <textarea class="textarea" name="ssh_pubkey" rows="3" placeholder="ssh-ed25519 AAAA… comment"><%= h(@client[:ssh_pubkey].to_s) %></textarea>
+    </div>
+    <p class="help">Leave blank and save to revoke. The matching private key stays on the client.</p>
+  </div>
+  <div class="field">
+    <div class="control">
+      <button class="button is-primary" type="submit">Save SSH key</button>
+    </div>
+  </div>
+</form>

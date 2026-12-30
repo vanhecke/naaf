@@ -58,6 +58,7 @@ The provisioning steps, in the one order that works:
 | `60-certs` | the TLS certificate store in `/etc/naaf/certs`: self-signed always, Let's Encrypt over DNS-01 when `NAAF_ACME_ENABLED=1` |
 | `65-wstunnel` | optional TLS-WebSocket transport in front of the WireGuard listener; a no-op unless `NAAF_WSTUNNEL_ENABLED=1` |
 | `66-socks` | tunnel-only SOCKS5 proxy on the hub IP; a no-op unless `NAAF_PROXY_ENABLED=1` (on by default) |
+| `67-sshtunnel` | optional WireGuard-over-SSH transport; a no-op unless `NAAF_SSHTUNNEL_ENABLED=1`. Requires wstunnel. Does not touch the base firewall. |
 
 Every step is idempotent and logs to `/var/log/naaf-provision/<step>.log` on the
 box; the whole run is also tee'd to `deploy/logs/` locally (gitignored).
@@ -92,7 +93,8 @@ export NAAF_ACME_DNS_TOKEN=...
 `--step` alone neither syncs the repo nor reinstalls `naaf.conf`, so a `--sync`
 first is what makes an edited config actually reach the box. Full detail in
 [`../docs/CERTS.md`](../docs/CERTS.md) and
-[`../docs/WSTUNNEL.md`](../docs/WSTUNNEL.md).
+[`../docs/WSTUNNEL.md`](../docs/WSTUNNEL.md) and
+[`../docs/SSHTUNNEL.md`](../docs/SSHTUNNEL.md).
 
 ## First login
 

@@ -17,4 +17,10 @@ describe "Naaf.db" do
     cols = Naaf.db[:clients].columns.map(&:to_s)
     expect(cols.grep(/privkey|private_key/i)).to be(:empty?)
   end
+
+  it "stores an SSH public key on clients and never an SSH private key" do
+    cols = Naaf.db[:clients].columns.map(&:to_s)
+    expect(cols).to be(:include?, "ssh_pubkey")
+    expect(cols.grep(/ssh_priv/i)).to be(:empty?)
+  end
 end

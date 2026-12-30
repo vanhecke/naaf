@@ -122,3 +122,9 @@ def with_wstunnel(overrides = {})
 ensure
   saved&.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
 end
+
+# SSH flavors need both flags. wstunnel is the inner transport; without it
+# ConfigBuilder refuses to render.
+def with_sshtunnel(overrides = {})
+  with_wstunnel({"NAAF_SSHTUNNEL_ENABLED" => "1"}.merge(overrides)) { yield }
+end

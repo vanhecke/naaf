@@ -1001,7 +1001,10 @@ describe "Naaf::App integration" do
     login!
     long = add_client("averyverylonghostname")
 
-    with_wstunnel do
+    Naaf.db[:clients].where(id: long).update(
+      ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h"
+    )
+    with_sshtunnel do
       names = Naaf::ConfigBuilder::FLAVORS.map do |flavor|
         res = get("/clients/#{long}/config/#{flavor}")
         expect(res.status).to be == 200
@@ -2591,6 +2594,63 @@ describe "Naaf::App integration" do
         })
         expect(res.status).to be == 404
       end
+    end
+  end
+
+  it "shows ssh buttons only when the SSH tunnel flag is on" do
+    login!
+    add_client("sshbtn")
+    expect(get("/clients").body.include?("/config/split-ssh")).to be == false
+    with_sshtunnel do
+      body = get("/clients").body
+      expect(body).to be(:include?, "/config/split-ssh")
+      expect(body).to be(:include?, "split·ssh·nodns")
+    end
+  end
+
+  it "flags SSH tunnel enabled without wstunnel" do
+    login!
+    ENV["NAAF_SSHTUNNEL_ENABLED"] = "1"
+    expect(get("/clients").body).to be(:include?, "SSH tunnel is enabled but wstunnel is not")
+  ensure
+    ENV.delete("NAAF_SSHTUNNEL_ENABLED")
+  end
+
+  it "saves and revokes a client SSH public key from the detail page" do
+    login!
+    id = add_client("sshkey")
+    with_sshtunnel do
+      body = get("/clients/#{id}").body
+      expect(body).to be(:include?, "SSH tunnel key")
+      post_form("/clients/#{id}", "/clients/#{id}/ssh-key",
+        "ssh_pubkey" => "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h laptop")
+      expect(Naaf.db[:clients][id: id][:ssh_pubkey]).to be ==
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h"
+      post_form("/clients/#{id}", "/clients/#{id}/ssh-key", "ssh_pubkey" => "")
+      expect(Naaf.db[:clients][id: id][:ssh_pubkey]).to be_nil
+    end
+  end
+
+  it "refuses an SSH public key that carries authorized_keys options" do
+    login!
+    id = add_client("sshbad")
+    post_form("/clients/#{id}", "/clients/#{id}/ssh-key",
+      "ssh_pubkey" => "command=\"/bin/bash\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h")
+    expect(Naaf.db[:clients][id: id][:ssh_pubkey]).to be_nil
+    expect(get("/clients/#{id}").body).to be(:include?, "OpenSSH public key")
+  end
+
+  it "refuses an ssh config while the flag is off, and without a pasted key" do
+    login!
+    id = add_client("sshdl")
+    expect(get("/clients/#{id}/config/split-ssh").status).to be == 404
+    with_sshtunnel do
+      expect(get("/clients/#{id}/config/split-ssh").status).to be == 500
+      Naaf.db[:clients].where(id: id).update(
+        ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h"
+      )
+      expect(get("/clients/#{id}/config/split-ssh").status).to be == 200
+      expect(get("/clients/#{id}/qr/split-ssh").status).to be == 404
     end
   end
 end

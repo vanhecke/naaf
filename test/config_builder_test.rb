@@ -87,6 +87,13 @@ describe Naaf::ConfigBuilder do
         expect(build(f)).to be(:include?, note)
       end
     end
+    @db[:clients].where(id: @client[:id]).update(ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h")
+    @client = @db[:clients][id: @client[:id]]
+    with_sshtunnel do
+      %w[split-ssh split-ssh-nodns].each do |f|
+        expect(build(f)).to be(:include?, note)
+      end
+    end
   end
 
   it "omits the SOCKS5 comment when the proxy is off" do
@@ -555,13 +562,18 @@ describe Naaf::ConfigBuilder do
     expect(render_error("split-ws")).to be =~ /NAAF_WSTUNNEL_ENABLED/
     # FLAVORS is the vocabulary and never varies with the environment; only
     # availability does. Nothing here may be a constant frozen at load.
-    expect(Naaf::ConfigBuilder::FLAVORS.size).to be == 5
+    expect(Naaf::ConfigBuilder::FLAVORS.size).to be == 7
     with_wstunnel do
-      expect(Naaf::ConfigBuilder::FLAVORS.size).to be == 5
+      expect(Naaf::ConfigBuilder::FLAVORS.size).to be == 7
       expect(Naaf::ConfigBuilder.wstunnel?).to be == true
       expect(Naaf::ConfigBuilder.wstunnel_ready?).to be == true
-      expect(Naaf::ConfigBuilder.available_flavors).to be == Naaf::ConfigBuilder::FLAVORS
+      expect(Naaf::ConfigBuilder.available_flavors).to be == %w[split split-nodns full split-ws split-ws-nodns]
       expect(Naaf::ConfigBuilder.available?("split-ws")).to be == true
+      expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == false
+    end
+    with_sshtunnel do
+      expect(Naaf::ConfigBuilder.available_flavors).to be == Naaf::ConfigBuilder::FLAVORS
+      expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == true
     end
   end
 
