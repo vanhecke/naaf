@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# sshd AuthorizedKeysCommand for the restricted tunnel user. Reads naaf.db —
+# the source of truth — and prints authorized_keys lines for every ENABLED
+# client that has an SSH public key. Disabled, deleted, and keyless clients
+# produce nothing, so revoke is a database write and not a file edit.
+#
+# Invoked by sshd as: naaf-authorized-keys <user> <key-type> <base64-key>
+# AuthorizedKeysCommandUser is `naaf`, which already owns the database.
+# Helper vocabulary is unchanged.
+#
+# Prints nothing (and exits 0) for any other user, when the transport is off,
+# or when the database cannot be read. sshd treats empty output as "no key".
+set -euo pipefail
+
+user="${1:-}"
+
+# sshd runs this with a nearly empty environment. Prefer the installed file;
+# fall back to whatever the process already has (tests).
+if [ -f /etc/naaf/naaf.conf ]; then
+  set -a
+  # shellcheck source=/dev/null
+  . /etc/naaf/naaf.conf
+  set +a
+fi
+
+: "${NAAF_SSHTUNNEL_ENABLED:=0}"
+: "${NAAF_SSHTUNNEL_USER:=naaf-tunnel}"
+: "${NAAF_WSTUNNEL_PORT:=443}"
+: "${NAAF_DB:=/var/lib/naaf/naaf.db}"
+
+[ "$NAAF_SSHTUNNEL_ENABLED" = "1" ] || exit 0
+[ "$user" = "$NAAF_SSHTUNNEL_USER" ] || exit 0
+[ -r "$NAAF_DB" ] || exit 0
+
+case "$NAAF_WSTUNNEL_PORT" in
+  "" | *[!0-9]*) exit 0 ;;
+esac
+
+# Options are ours, never taken from the stored key. The UI stores type+blob
+# only. permitopen is exactly the hub loopback wstunnel port.
+opts="restrict,port-forwarding,permitopen=\"127.0.0.1:${NAAF_WSTUNNEL_PORT}\",command=\"/bin/false\""
+
+# sqlite3 -separator is unused: we print one key per line from a single column.
+# Keys were whitelist-validated on insert; still skip anything that is not a
+# bare OpenSSH public-key line so a hand-edited row cannot inject options.
+while IFS= read -r key; do
+  [ -n "$key" ] || continue
+  case "$key" in
+    ssh-ed25519\ * | ssh-rsa\ * | ecdsa-sha2-nistp256\ * | ecdsa-sha2-nistp384\ * | ecdsa-sha2-nistp521\ *)
+      printf '%s %s\n' "$opts" "$key"
+      ;;
+  esac
+done < <(sqlite3 -readonly "$NAAF_DB" \
+  "SELECT ssh_pubkey FROM clients WHERE enabled = 1 AND ssh_pubkey IS NOT NULL AND ssh_pubkey != '';")

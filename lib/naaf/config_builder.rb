@@ -7,7 +7,7 @@ require_relative "config"
 
 module Naaf
   class ConfigBuilder
-    FLAVORS = %w[split split-nodns full split-ws split-ws-nodns].freeze
+    FLAVORS = %w[split split-nodns full split-ws split-ws-nodns split-ssh split-ssh-nodns].freeze
 
     # The two flavors that carry WireGuard inside a TLS WebSocket. They are
     # wg-quick(8) only: the [Interface] hooks they emit make wireguard-apple and
@@ -22,6 +22,13 @@ module Naaf
     # config is reachable through a route. audit_transport_capture is what
     # actually holds the line.
     WS_FLAVORS = %w[split-ws split-ws-nodns].freeze
+
+    # WireGuard over SSH: same split AllowedIPs as `split`, same wg-quick-only
+    # hooks as the ws flavors. The outer path is tcp/22; the inner path is the
+    # existing wstunnel client pointed at a local SSH forward of the hub's
+    # loopback wstunnel port. Depends on NAAF_WSTUNNEL_ENABLED=1.
+    SSH_FLAVORS = %w[split-ssh split-ssh-nodns].freeze
+    TUNNEL_FLAVORS = (WS_FLAVORS + SSH_FLAVORS).freeze
 
     # The client-side relay: wstunnel binds this on 127.0.0.1 and WireGuard
     # dials it instead of the real endpoint.
@@ -41,6 +48,21 @@ module Naaf
     # already the floor of param_mtu. A constant and not a naaf.conf key: it
     # describes the client's path and matches nothing on the server.
     WS_MTU = 1280
+
+    # Local TCP port the client's ssh -L binds. Distinct from WS_LOCAL_PORT
+    # (the UDP relay) and from the hub's wstunnel port. A constant: one SSH
+    # tunnel at a time per machine, same constraint as the ws flavors.
+    SSH_LOCAL_PORT = 18443
+    SSH_PIDFILE = "/var/run/naaf-sshtunnel-#{SSH_LOCAL_PORT}.pid".freeze
+    SSH_LOGFILE = "/var/log/naaf-sshtunnel.log"
+    SSH_KNOWN_HOSTS = "/var/run/naaf-sshtunnel-known_hosts"
+    # wg-quick runs hooks as root, so this is root's path, not the user's.
+    SSH_IDENTITY = "/etc/wireguard/naaf-sshtunnel"
+    SSH_SAFE_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+    # World-readable on Debian. The naaf user can read it at render time and
+    # pin it into the client config; a missing file is a refuse, never TOFU.
+    SSH_HOST_KEY_PUB = "/etc/ssh/ssh_host_ed25519_key.pub"
+    SSH_HOST_KEY = /\Assh-ed25519 ([A-Za-z0-9+\/]+=*)(?: [^\r\n]*)?\z/
 
     # wg-quick runs each hook as `(eval "$hook")` AS ROOT on the client machine,
     # and Config[] prefers ENV — so any value that reaches naaf.service's
@@ -88,6 +110,20 @@ module Naaf
       # `systemctl try-restart naaf`) take effect without a code change.
       def wstunnel? = Config.bool("NAAF_WSTUNNEL_ENABLED")
 
+      # Intent only. Ready still needs wstunnel provisioned (path prefix) and,
+      # per client, an SSH public key on the row.
+      def sshtunnel? = Config.bool("NAAF_SSHTUNNEL_ENABLED")
+
+      def sshtunnel_ready? = sshtunnel? && wstunnel_ready?
+
+      # Production always reads the hub's own file. Tests point this at a
+      # fixture: the workstation that runs the suite has no host key.
+      def ssh_host_key_pub_path
+        @ssh_host_key_pub_path || SSH_HOST_KEY_PUB
+      end
+
+      attr_writer :ssh_host_key_pub_path
+
       # Enabled is the operator's intent; ready is whether 65-wstunnel.sh has
       # actually run. Without a valid prefix every config we could emit would
       # dial a path the server rejects, so the UI shows a half-provisioned
@@ -103,7 +139,12 @@ module Naaf
       # /etc/naaf/wstunnel.env and naaf.service pulls it in with EnvironmentFile=.
       def path_prefix = ENV["NAAF_WSTUNNEL_PATH_PREFIX"].to_s
 
-      def available_flavors = wstunnel? ? FLAVORS : FLAVORS - WS_FLAVORS
+      def available_flavors
+        flavors = FLAVORS
+        flavors -= WS_FLAVORS unless wstunnel?
+        flavors -= SSH_FLAVORS unless sshtunnel? && wstunnel?
+        flavors
+      end
 
       def available?(flavor) = available_flavors.include?(flavor)
 
@@ -124,7 +165,18 @@ module Naaf
     def render(flavor, private_key: nil)
       raise ArgumentError, "unknown flavor" unless FLAVORS.include?(flavor)
       ws = WS_FLAVORS.include?(flavor)
+      ssh = SSH_FLAVORS.include?(flavor)
       raise ArgumentError, "flavor #{flavor} needs NAAF_WSTUNNEL_ENABLED=1" if ws && !self.class.wstunnel?
+      if ssh
+        raise ArgumentError, "flavor #{flavor} needs NAAF_SSHTUNNEL_ENABLED=1" unless self.class.sshtunnel?
+        unless self.class.wstunnel?
+          raise ArgumentError,
+            "flavor #{flavor} needs NAAF_WSTUNNEL_ENABLED=1 (the SSH transport forwards to the hub wstunnel listener)"
+        end
+        if @client[:ssh_pubkey].to_s.strip.empty?
+          raise ArgumentError, "client has no SSH public key — paste one on the client page"
+        end
+      end
 
       path = File.expand_path("../../views/conf_#{flavor.tr("-", "_")}.erb", __dir__)
       client = @client
@@ -132,16 +184,23 @@ module Naaf
       pk = private_key || "REPLACE_WITH_YOUR_PRIVATE_KEY"
       allowed = allowed_ips(flavor)
       # Every local is bound for every flavor so that no template can reference
-      # an undefined one; the ws_* locals are nil for the non-ws templates,
-      # which never read them.
-      ep = ws ? "127.0.0.1:#{WS_LOCAL_PORT}" : endpoint
-      mtu = ws ? WS_MTU : s[:mtu]
-      w = ws ? wstunnel_locals : {}
+      # an undefined one; the ws_* / ssh_* locals are nil for templates that
+      # never read them.
+      tunneled = ws || ssh
+      ep = tunneled ? "127.0.0.1:#{WS_LOCAL_PORT}" : endpoint
+      mtu = tunneled ? WS_MTU : s[:mtu]
+      w = (ws || ssh) ? wstunnel_locals(ssh: ssh) : {}
       ws_endpoint = w[:endpoint]
       ws_guard = w[:guard]
       ws_preup = w[:preup]
       ws_postdown = w[:postdown]
       ws_sni_note = w[:sni_note]
+      h = ssh ? ssh_locals : {}
+      ssh_guard = h[:guard]
+      ssh_preup = h[:preup]
+      ssh_postdown = h[:postdown]
+      ssh_endpoint = h[:endpoint]
+      ssh_identity = SSH_IDENTITY
       socks = self.class.proxy_listen(s[:server_ip])
       ERB.new(File.read(path), trim_mode: "-").result(binding)
     end
@@ -167,7 +226,7 @@ module Naaf
         .where(site_id: @db[:sites].where(enabled: true).select(:id))
         .select_map(:cidr)
       routes = routes.uniq
-      audit_transport_capture(routes, ws: WS_FLAVORS.include?(flavor))
+      audit_transport_capture(routes, tunneled: TUNNEL_FLAVORS.include?(flavor), ssh: SSH_FLAVORS.include?(flavor))
       routes.join(", ")
     end
 
@@ -214,7 +273,7 @@ module Naaf
     # flavors, and it can be a false alarm: when endpoint_host resolves to
     # something other than endpoint_v4 the transport never touches that address.
     # So ws raises and split warns.
-    def audit_transport_capture(routes, ws:)
+    def audit_transport_capture(routes, tunneled:, ssh: false)
       # endpoint_host is what the client dials, but the server cannot resolve a
       # name — checking the addresses it does hold is the available approximation
       # and is right whenever the name points at this box, which is the only
@@ -225,26 +284,27 @@ module Naaf
         # A route we cannot parse is a route we cannot clear. Rows come from
         # param_cidr, so this is unreachable through the UI; for the ws flavors
         # refuse anyway rather than emit an unaudited AllowedIPs.
-        raise ArgumentError, "AllowedIPs route #{cidr} is not a valid CIDR" if ws && net.nil?
+        raise ArgumentError, "AllowedIPs route #{cidr} is not a valid CIDR" if tunneled && net.nil?
         next if net.nil?
 
+        transport = ssh ? "the SSH tunnel's own TCP session" : "wstunnel's own TCP session"
         if net.prefix.zero?
-          next unless ws
+          next unless tunneled
           raise ArgumentError,
-            "AllowedIPs route #{cidr} is a default route, which would capture wstunnel's own " \
-            "TCP session — that is why there is no full-tunnel-over-wstunnel flavor. Remove " \
+            "AllowedIPs route #{cidr} is a default route, which would capture #{transport} " \
+            "— that is why there is no full-tunnel-over-tunnel flavor. Remove " \
             "the route or use the split flavor."
         end
 
         next unless hub.any? { |addr| net.include?(addr) }
-        unless ws
+        unless tunneled
           Console.warn(self, "an AllowedIPs route contains the endpoint address, so WireGuard's " \
             "own packets to the hub route into the tunnel", route: cidr)
           next
         end
         raise ArgumentError,
-          "AllowedIPs route #{cidr} contains the endpoint address, so it would route wstunnel's " \
-          "own TCP session into the tunnel it carries. Narrow the route so it excludes the endpoint."
+          "AllowedIPs route #{cidr} contains the endpoint address, so it would route #{transport} " \
+          "into the tunnel it carries. Narrow the route so it excludes the endpoint."
       end
     end
 
@@ -261,7 +321,7 @@ module Naaf
     # views/conf_*.erb are rendered by a bare ERB.new(...).result(binding), so
     # h() and Naaf::Format are not in scope there and <%= %> is raw by
     # construction — the escaping has to happen before the template sees it.
-    def wstunnel_locals
+    def wstunnel_locals(ssh: false)
       # Never interpolate a rejected value into the message: the path prefix is a
       # shared secret and this string reaches the journal through the error handler.
       prefix = self.class.path_prefix
@@ -276,6 +336,9 @@ module Naaf
 
       port = ws_port(Config["NAAF_WSTUNNEL_PORT"], "NAAF_WSTUNNEL_PORT")
       listen_port = ws_port(@s[:listen_port], "listen_port")
+      # SSH flavors dial 127.0.0.1, so SNI must be overridden to the name the
+      # certificate was issued for (or the operator's cover name). Verify still
+      # follows the operator SNI, not this dial override.
       verify = tls_verify?(sni)
 
       # The one genuinely broken combination, and the only one refused.
@@ -290,15 +353,24 @@ module Naaf
           "for the cover name (NAAF_ACME_ENABLED=1)"
       end
 
+      dial_host = ssh ? "127.0.0.1" : host
+      dial_port = ssh ? SSH_LOCAL_PORT : port
+      sni_override = if ssh
+        sni || host
+      else
+        sni
+      end
+
       {
-        endpoint: "wss://#{host}:#{port}",
+        endpoint: ssh ? "wss://127.0.0.1:#{SSH_LOCAL_PORT} (via SSH to #{host})" : "wss://#{host}:#{port}",
         guard: ws_guard_hook,
         # Keywords, not positionals: listen_port and port are both integers and
         # swapping them would produce a config that dials the wrong service on
         # both ends and still looks plausible.
-        preup: ws_preup_hook(prefix: prefix, verify: verify, sni: sni, listen_port: listen_port, host: host, port: port),
+        preup: ws_preup_hook(prefix: prefix, verify: verify, sni: sni_override, listen_port: listen_port,
+          host: dial_host, port: dial_port, dns: !ssh),
         postdown: ws_postdown_hook,
-        sni_note: ws_sni_note(host, port, sni)
+        sni_note: ssh ? ssh_sni_note(host, sni) : ws_sni_note(host, port, sni)
       }
     end
 
@@ -337,12 +409,14 @@ module Naaf
         'time per machine, take the other one down first" >&2; exit 1 ;; esac'
     end
 
-    def ws_preup_hook(prefix:, verify:, sni:, listen_port:, host:, port:)
+    def ws_preup_hook(prefix:, verify:, sni:, listen_port:, host:, port:, dns: true)
       argv = ["nohup", "wstunnel", "client", "-P", prefix]
       argv << "--tls-verify-certificate" if verify
       argv.push("--tls-sni-override", sni) if sni
       # --dns-resolver breaks a DEADLOCK. Without it these flavors cannot come up
-      # on a machine that has never had the tunnel before.
+      # on a machine that has never had the tunnel before. SSH flavors dial
+      # 127.0.0.1, so they skip the resolver: the name lookup already happened
+      # in the ssh PreUp, before set_dns.
       #
       # The .conf sets `DNS = <server_ip>`, the resolver INSIDE the tunnel.
       # wg-quick runs this hook before set_dns, so wstunnel starts while the old
@@ -358,7 +432,7 @@ module Naaf
       # public resolver, and the restrictive networks these flavors exist for are
       # exactly the ones that may block that. There, use split-ws-nodns — it never
       # repoints DNS, so the deadlock cannot form in the first place.
-      resolver = ws_dns_resolver
+      resolver = dns ? ws_dns_resolver : nil
       argv.push("--dns-resolver", resolver) if resolver
       # The local bind address is PINNED. Never the short `udp://51820:...` form:
       # wstunnel's default bind for it was never established, and if it is
@@ -409,6 +483,15 @@ module Naaf
       "p=$(cat #{WS_PIDFILE} 2>/dev/null || true); " \
         'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *wstunnel) kill "$p" 2>/dev/null || true ;; esac; ' \
         "rm -f #{WS_PIDFILE}"
+    end
+
+    def ssh_sni_note(host, sni)
+      presented = sni || host
+      [
+        "# TLS/SNI: wstunnel dials wss://127.0.0.1:#{SSH_LOCAL_PORT} through the SSH forward,",
+        "# and presents #{presented} as SNI so the certificate name still matches.",
+        "# See docs/SSHTUNNEL.md and docs/WSTUNNEL.md."
+      ].join("\n")
     end
 
     # A comment block, not a hook — it exists so the person holding the file can
@@ -505,6 +588,86 @@ module Naaf
       port = Integer(value.to_s, 10)
       raise ArgumentError, "#{name} must be 1-65535" unless WS_PORT_RANGE.cover?(port)
       port
+    end
+
+    def ssh_locals
+      host = endpoint_addr.to_s
+      raise ArgumentError, "endpoint address is unset or malformed" unless WS_SAFE_HOST.match?(host)
+
+      user = Config["NAAF_SSHTUNNEL_USER"].to_s
+      raise ArgumentError, "NAAF_SSHTUNNEL_USER is malformed" unless SSH_SAFE_USER.match?(user)
+
+      ws_port_n = ws_port(Config["NAAF_WSTUNNEL_PORT"], "NAAF_WSTUNNEL_PORT")
+      host_key = hub_host_key
+
+      {
+        endpoint: "#{user}@#{host}:22",
+        guard: ssh_guard_hook,
+        preup: ssh_preup_hook(user: user, host: host, ws_port: ws_port_n, host_key: host_key),
+        postdown: ssh_postdown_hook
+      }
+    end
+
+    # type + blob only. The file's comment is dropped so nothing from disk
+    # reaches a hook that wg-quick runs as root.
+    def hub_host_key
+      path = self.class.ssh_host_key_pub_path
+      raw = File.read(path).to_s.lines.first.to_s.strip
+      m = SSH_HOST_KEY.match(raw)
+      raise ArgumentError, "hub SSH host key #{path} is missing or malformed" unless m
+      "ssh-ed25519 #{m[1]}"
+    rescue Errno::ENOENT, Errno::EACCES
+      raise ArgumentError, "hub SSH host key #{path} is missing or unreadable"
+    end
+
+    def ssh_guard_hook
+      'command -v ssh >/dev/null 2>&1 || { echo "naaf: ssh is not on PATH - ' \
+        'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
+        'command -v wstunnel >/dev/null 2>&1 || { echo "naaf: wstunnel is not on PATH - ' \
+        'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
+        "[ -f #{SSH_IDENTITY} ] || { echo \"naaf: SSH identity #{SSH_IDENTITY} is missing - " \
+        'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
+        "p=$(cat #{SSH_PIDFILE} 2>/dev/null || true); " \
+        'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in ssh|*/ssh) ' \
+        'echo "naaf: a naaf SSH tunnel is already running (pid $p) - one ssh config at a ' \
+        'time per machine, take the other one down first" >&2; exit 1 ;; esac; ' \
+        "p=$(cat #{WS_PIDFILE} 2>/dev/null || true); " \
+        'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *wstunnel) ' \
+        'echo "naaf: a naaf wstunnel relay is already running (pid $p) - one tunnel config at a ' \
+        'time per machine, take the other one down first" >&2; exit 1 ;; esac'
+    end
+
+    def ssh_preup_hook(user:, host:, ws_port:, host_key:)
+      argv = [
+        "nohup", "ssh", "-N", "-T",
+        "-o", "BatchMode=yes",
+        "-o", "IdentitiesOnly=yes",
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "HostKeyAlgorithms=ssh-ed25519",
+        "-o", "UserKnownHostsFile=#{SSH_KNOWN_HOSTS}",
+        "-o", "ServerAliveInterval=25",
+        "-i", SSH_IDENTITY,
+        "-L", "127.0.0.1:#{SSH_LOCAL_PORT}:127.0.0.1:#{ws_port}",
+        "-p", "22",
+        "#{user}@#{host}"
+      ]
+      # Pin the hub key every up. /var/run is tmpfs on Linux, so a known_hosts
+      # written once would vanish on reboot and the next up would have nothing
+      # to check against. The pin lives in the config; PreUp only materialises
+      # it. Both the bare host and [host]:22 are written: OpenSSH looks up the
+      # hashed or plain name, and a non-default port form is what it stores
+      # when the port is explicit.
+      known = "#{host} #{host_key}"
+      known_port = "[#{host}]:22 #{host_key}"
+      "umask 077; printf '%s\\n' '#{known}' '#{known_port}' >#{SSH_KNOWN_HOSTS}; " \
+        "#{argv.join(" ")} >#{SSH_LOGFILE} 2>&1 & echo $! >#{SSH_PIDFILE}"
+    end
+
+    def ssh_postdown_hook
+      "p=$(cat #{SSH_PIDFILE} 2>/dev/null || true); " \
+        'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in ssh|*/ssh) kill "$p" 2>/dev/null || true ;; esac; ' \
+        "rm -f #{SSH_PIDFILE}"
     end
   end
 end

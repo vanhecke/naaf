@@ -7,6 +7,15 @@
   </div>
 <% end %>
 
+<% if @sshtunnel_needs_wstunnel %>
+  <div class="notification is-danger is-light">
+    <strong>SSH tunnel is enabled but wstunnel is not.</strong>
+    <code>split·ssh</code> forwards to the hub's loopback wstunnel listener, so
+    both flags have to be on. Set <code>NAAF_WSTUNNEL_ENABLED=1</code> and deploy,
+    or turn <code>NAAF_SSHTUNNEL_ENABLED</code> back off.
+  </div>
+<% end %>
+
 <% if @wstunnel_unprovisioned %>
   <%# Deliberately not is-warning: the one-shot-key banner above already is, and %>
   <%# two identical yellow banners stack into one indistinguishable block. %>
@@ -37,7 +46,9 @@
 <% flavor_labels = {
      "split-nodns" => "split·nodns",
      "split-ws" => "split·ws",
-     "split-ws-nodns" => "split·ws·nodns"
+     "split-ws-nodns" => "split·ws·nodns",
+     "split-ssh" => "split·ssh",
+     "split-ssh-nodns" => "split·ssh·nodns"
    } %>
 
 <% if @clients.empty? %>
@@ -59,7 +70,7 @@
     <tbody>
       <% @clients.each do |c| %>
         <tr>
-          <td><%= h(c[:name]) %></td>
+          <td><a href="/clients/<%= c[:id] %>"><%= h(c[:name]) %></a></td>
           <td><code><%= h(c[:hostname]) %>.<%= h(@settings[:dns_domain]) %></code></td>
           <td><code><%= h(c[:wg_ip]) %></code></td>
           <td>

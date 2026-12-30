@@ -139,6 +139,14 @@ module Naaf
       # split-ws-nodns config, which never repoints DNS at all.
       "NAAF_WSTUNNEL_DNS_RESOLVER" => "dns://1.1.1.1",
 
+      # SSH tunnel — WireGuard over tcp/22, for networks that pass only SSH or
+      # that DPI the TLS WebSocket. Off by default. Depends on wstunnel: the
+      # client SSH-forwards to the hub's loopback wstunnel port and the existing
+      # naaf-wstunnel daemon unwraps the datagrams. The flavors, the restricted
+      # user and the sshd drop-in appear together or not at all.
+      "NAAF_SSHTUNNEL_ENABLED" => "0",
+      "NAAF_SSHTUNNEL_USER" => "naaf-tunnel",
+
       # SOCKS5 proxy for split clients (per-app egress via the hub). Bound only
       # to settings.server_ip — never 0.0.0.0, never WAN — so the tunnel is the
       # auth. On by default: unlike wstunnel this opens no public port.

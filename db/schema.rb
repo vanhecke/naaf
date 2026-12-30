@@ -35,6 +35,11 @@ module Naaf
         String :endpoint
         Bignum :rx_bytes, default: 0
         Bignum :tx_bytes, default: 0
+        # Client SSH public key for the split-ssh flavors. Public only: naaf
+        # never generates or stores the matching private key. NULL = this
+        # client cannot use the SSH transport. Unique so two clients cannot
+        # share a login identity on the restricted tunnel user.
+        String :ssh_pubkey, unique: true
       end
 
       # port is the range start and port_end the (inclusive) end; a single port
@@ -162,6 +167,10 @@ module Naaf
       unless db[:exposed_ports].columns.include?(:port_end)
         db.alter_table(:exposed_ports) { add_column :port_end, Integer }
         db[:exposed_ports].where(port_end: nil).update(port_end: Sequel[:port])
+      end
+      unless db[:clients].columns.include?(:ssh_pubkey)
+        db.alter_table(:clients) { add_column :ssh_pubkey, String }
+        db.add_index :clients, :ssh_pubkey, unique: true
       end
     end
   end

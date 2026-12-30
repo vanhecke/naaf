@@ -53,6 +53,8 @@ fi
 : "${NAAF_LITESTREAM_ENABLED:=0}"
 : "${NAAF_WSTUNNEL_ENABLED:=0}"
 : "${NAAF_WSTUNNEL_PORT:=443}"
+: "${NAAF_SSHTUNNEL_ENABLED:=0}"
+: "${NAAF_SSHTUNNEL_USER:=naaf-tunnel}"
 # NAAF_CERT_DIR is not optional here the way the wstunnel pair is. 60-certs.sh
 # runs unconditionally — only its ACME half is gated — so on exactly the
 # no-config-file path this block exists for, `install -d "$NAAF_CERT_DIR"` would
@@ -63,7 +65,8 @@ fi
 export NAAF_USER NAAF_GROUP NAAF_APP_DIR NAAF_STATE_DIR NAAF_DB NAAF_RUN_DIR \
   NAAF_HELPER_SOCKET NAAF_LOG_DIR NAAF_RUBY_VERSION NAAF_RUBY_PREFIX \
   NAAF_RV_VERSION NAAF_WG_INTERFACE NAAF_LISTEN_PORT NAAF_BACKUP_DIR \
-  NAAF_SWAP_GB NAAF_LITESTREAM_ENABLED NAAF_WSTUNNEL_ENABLED NAAF_WSTUNNEL_PORT \
+  NAAF_SWAP_GB NAAF_LITESTREAM_ENABLED   NAAF_WSTUNNEL_ENABLED NAAF_WSTUNNEL_PORT \
+  NAAF_SSHTUNNEL_ENABLED NAAF_SSHTUNNEL_USER \
   NAAF_CERT_DIR NAAF_CONF
 
 # The Ruby that rv installs (30-ruby.sh passes the parent of this as

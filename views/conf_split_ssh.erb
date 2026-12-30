@@ -1,0 +1,35 @@
+# naaf split-ssh — WireGuard carried over SSH, for networks that pass only
+# tcp/22 and for sitting alongside another VPN's full tunnel.
+#
+# wg-quick(8) ONLY. The PreUp/PostDown lines below are why: wireguard-apple and
+# wireguard-android reject any [Interface] key outside
+# privatekey/listenport/address/dns/mtu, so this config cannot be imported by
+# QR or by the phone apps at all. `ssh` and `wstunnel` must be on root's PATH,
+# and the client's SSH private key must be at <%= ssh_identity %>.
+#
+# Endpoint below is the local relay this file starts on your own machine; the
+# real server is reached as <%= ssh_endpoint %>, then <%= ws_endpoint %>.
+# wg-quick brings the interface up and starts the tunnel together, so the first
+# handshake can take up to 5 seconds while WireGuard retries. That is expected.
+#
+<%= ws_sni_note %>
+<% if socks -%>
+# SOCKS5 (per-app on split): <%= socks %>
+<% end -%>
+[Interface]
+PrivateKey = <%= pk %>
+Address = <%= client[:wg_ip] %>/32
+DNS = <%= s[:server_ip] %>
+MTU = <%= mtu %>
+PreUp = <%= ssh_guard %>
+PreUp = <%= ssh_preup %>
+PreUp = <%= ws_preup %>
+PostDown = <%= ws_postdown %>
+PostDown = <%= ssh_postdown %>
+
+[Peer]
+PublicKey = <%= s[:server_pubkey] %>
+PresharedKey = <%= client[:psk] %>
+Endpoint = <%= ep %>
+AllowedIPs = <%= allowed %>
+PersistentKeepalive = 25
