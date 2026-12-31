@@ -1043,7 +1043,6 @@ module Naaf
           # config they would produce dials a path the server rejects, so the
           # page says so rather than leaving the admin to discover it on a client.
           @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
-          @sshtunnel_needs_wstunnel = ConfigBuilder.sshtunnel? && !ConfigBuilder.wstunnel?
           @quick = [["Add client", "#add-client"]] +
             @clients.first(5).map { |c| [c[:name], "/clients/#{c[:id]}"] }
           view("clients")
@@ -1092,9 +1091,10 @@ module Naaf
             @settings = hub_settings
             @flavors = ConfigBuilder.available_flavors
             @wstunnel_unprovisioned = ConfigBuilder.wstunnel? && !ConfigBuilder.wstunnel_ready?
-            @sshtunnel_needs_wstunnel = ConfigBuilder.sshtunnel? && !ConfigBuilder.wstunnel?
             @sshtunnel = ConfigBuilder.sshtunnel?
-            @wstunnel = ConfigBuilder.wstunnel?
+            @sshtunnel_relay_port = ConfigBuilder.sshtunnel? ? ConfigBuilder.sshtunnel_relay_port : nil
+            @sshtunnel_user = Config["NAAF_SSHTUNNEL_USER"]
+            @sshtunnel_host = (@settings[:endpoint_host] || @settings[:endpoint_v4]).to_s
             @key_waiting = !peek_oneshot_privkey(id).nil?
             @exposed = Naaf.db[:exposed_ports].where(client_id: id).order(:proto, :port).all
             @forwards = Naaf.db[:port_forwards].where(client_id: id).order(:public_port).all

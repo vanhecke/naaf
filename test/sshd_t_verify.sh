@@ -30,9 +30,9 @@ assert_tunnel_checks() { # <label> <normalised dump>
   printf '%s' "$dump" | grep -q -- "allowtcpforwarding local" &&
     ok "$label: allowtcpforwarding local" ||
     no "$label: allowtcpforwarding local"
-  printf '%s' "$dump" | grep -q -- "permitopen 127.0.0.1:443" &&
-    ok "$label: permitopen 127.0.0.1:443" ||
-    no "$label: permitopen 127.0.0.1:443"
+  printf '%s' "$dump" | grep -q -- "permitopen 127.0.0.1:41222" &&
+    ok "$label: permitopen 127.0.0.1:41222" ||
+    no "$label: permitopen 127.0.0.1:41222"
   n=$(printf '%s\n' "$dump" | grep -c '^permitopen ')
   [ "$n" = 1 ] &&
     ok "$label: permitopen is a single destination" ||
@@ -61,7 +61,7 @@ pubkeyauthentication yes
 passwordauthentication no
 permittty no
 allowtcpforwarding local
-permitopen 127.0.0.1:443
+permitopen 127.0.0.1:41222
 allowagentforwarding no
 x11forwarding no
 forcecommand /bin/false
@@ -79,7 +79,7 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 PermitTTY no
 AllowTcpForwarding local
-PermitOpen 127.0.0.1:443
+PermitOpen 127.0.0.1:41222
 AllowAgentForwarding no
 X11Forwarding no
 ForceCommand /bin/false
@@ -110,21 +110,21 @@ norm_10_6=$(printf '%s\n' "$dump_10_6_tun" | sshd_t_norm)
 printf '%s\n' "$norm_10_6" | grep -q '^forcecommand /bin/false$' &&
   ok "ForceCommand value stays /bin/false" ||
   no "ForceCommand value stays /bin/false"
-printf '%s\n' "$norm_10_6" | grep -q '^permitopen 127.0.0.1:443$' &&
-  ok "PermitOpen value stays 127.0.0.1:443" ||
-  no "PermitOpen value stays 127.0.0.1:443"
+printf '%s\n' "$norm_10_6" | grep -q '^permitopen 127.0.0.1:41222$' &&
+  ok "PermitOpen value stays 127.0.0.1:41222" ||
+  no "PermitOpen value stays 127.0.0.1:41222"
 
 # Lowercasing the whole line would make these pass; key-only must not.
-wrong_value=$(printf '%s\n' "ForceCommand /BIN/FALSE" "PermitOpen 127.0.0.1:443" "AllowTcpForwarding Local" | sshd_t_norm)
+wrong_value=$(printf '%s\n' "ForceCommand /BIN/FALSE" "PermitOpen 127.0.0.1:41222" "AllowTcpForwarding Local" | sshd_t_norm)
 if printf '%s' "$wrong_value" | grep -q -- "forcecommand /bin/false"; then
   no "ForceCommand /BIN/FALSE must not match /bin/false"
 else
   ok "ForceCommand /BIN/FALSE does not match /bin/false"
 fi
 if printf '%s' "$wrong_value" | grep -q -- "permitopen 127.0.0.1:22"; then
-  no "PermitOpen 127.0.0.1:443 must not match port 22"
+  no "PermitOpen 127.0.0.1:41222 must not match port 22"
 else
-  ok "PermitOpen 127.0.0.1:443 does not match port 22"
+  ok "PermitOpen 127.0.0.1:41222 does not match port 22"
 fi
 if printf '%s' "$wrong_value" | grep -q -- "allowtcpforwarding local"; then
   no "AllowTcpForwarding Local must not match local"

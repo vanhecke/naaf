@@ -151,7 +151,7 @@ would give the address to someone else and the exit would dial them.
 are 404. The flavors are `split`, `split-nodns`, `full`, `split-ws`,
 `split-ws-nodns`, `split-ssh`, and `split-ssh-nodns`. The two `ws` flavors
 are listed only when `NAAF_WSTUNNEL_ENABLED=1`. The two `ssh` flavors are
-listed only when `NAAF_SSHTUNNEL_ENABLED=1` (which also requires wstunnel).
+listed only when `NAAF_SSHTUNNEL_ENABLED=1`.
 
 | Flavor | `AllowedIPs` | `DNS` | Transport |
 |---|---|---|---|
@@ -160,7 +160,7 @@ listed only when `NAAF_SSHTUNNEL_ENABLED=1` (which also requires wstunnel).
 | `full` | `0.0.0.0/0` | `settings.server_ip` | same as `split` |
 | `split-ws` | same as `split` | `settings.server_ip` | local `wstunnel` to TCP `NAAF_WSTUNNEL_PORT`; WireGuard endpoint `127.0.0.1:51820`; MTU 1280 |
 | `split-ws-nodns` | same as `split` | omitted | same as `split-ws` |
-| `split-ssh` | same as `split` | `settings.server_ip` | SSH local forward to the hub, then local `wstunnel` to the forwarded port; WireGuard endpoint `127.0.0.1:51820`; MTU 1280 |
+| `split-ssh` | same as `split` | `settings.server_ip` | SSH local forward to the hub, then local `udp2tcp` to the forwarded port; WireGuard endpoint `127.0.0.1:51820`; MTU 1280 |
 | `split-ssh-nodns` | same as `split` | omitted | same as `split-ssh` |
 
 `split` does not send internet traffic to the hub. Per-app egress for a split
@@ -185,8 +185,7 @@ and `<host>-sshnd.conf`, with the hostname truncated so the stem fits.
 While `NAAF_WSTUNNEL_ENABLED=1` but `65-wstunnel` has not written
 `/etc/naaf/wstunnel.env`, `/clients` and `/clients/:id` show a banner and
 still offer the `ws` downloads. Every file they would produce dials a path
-the server rejects. If `NAAF_SSHTUNNEL_ENABLED=1` but wstunnel is off,
-`/clients` shows a banner and the `ssh` flavors are not offered.
+the server rejects. The `ssh` flavors do not depend on wstunnel.
 
 ## Sites and routed subnets
 
@@ -389,17 +388,17 @@ not connect: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §1a.
 
 ## SSH tunnel
 
-Off unless `NAAF_SSHTUNNEL_ENABLED=1`. Requires `NAAF_WSTUNNEL_ENABLED=1`.
-The flag, the restricted user `naaf-tunnel`, the sshd drop-in, and the two
-client flavors appear together. tcp/22 is already open; this feature does
-not write `/etc/nftables.conf`.
+Off unless `NAAF_SSHTUNNEL_ENABLED=1`. Independent of wstunnel.
+The flag, the restricted user `naaf-tunnel`, the sshd drop-in, the
+loopback `tcp2udp` relay, and the two client flavors appear together.
+tcp/22 is already open; this feature does not write `/etc/nftables.conf`.
 
 The client `PreUp` opens `ssh -N -L` to the hub as `naaf-tunnel`, then runs
-the same local wstunnel client the `ws` flavors use, pointed at the
-forwarded loopback port. Per-client SSH public keys are pasted on
-`/clients/:id`. `AuthorizedKeysCommand` reads `naaf.db`; disabling or
-deleting the client removes the login. naaf never generates or stores SSH
-private keys. The helper vocabulary is unchanged.
+`udp2tcp` against the forwarded loopback port. The hub unwraps those
+frames with `tcp2udp` onto the WireGuard listener. Per-client SSH public
+keys are pasted on `/clients/:id`. `AuthorizedKeysCommand` reads `naaf.db`;
+disabling or deleting the client removes the login. naaf never generates
+or stores SSH private keys. The helper vocabulary is unchanged.
 
 Packet path, client setup, and the sshd safety rules:
 [docs/SSHTUNNEL.md](docs/SSHTUNNEL.md). A `split-ssh` client that will not
@@ -542,8 +541,7 @@ the Ruby version.
 Provisioning order: `05-swap`, `10-packages`, `20-system`, `30-ruby`,
 `40-app`, `45-litestream`, `50-bringup`, `60-certs`, `65-wstunnel`,
 `66-socks`, `67-sshtunnel`. `45-litestream`, `65-wstunnel` and `67-sshtunnel`
-no-op unless their enable flag is `1`. `67-sshtunnel` also requires
-wstunnel. `66-socks` no-ops when `NAAF_PROXY_ENABLED=0`. `50-bringup` generates
+no-op unless their enable flag is `1`. `66-socks` no-ops when `NAAF_PROXY_ENABLED=0`. `50-bringup` generates
 the server keypair once, guarded on `settings.server_pubkey`, which is why a
 re-deploy does not ask for the admin password again and why restoring a
 database first keeps the old identity. Ruby comes from `rv` as a
@@ -696,8 +694,8 @@ provision time:
   `NAAF_WSTUNNEL_PORT`, `NAAF_WSTUNNEL_SNI`, `NAAF_WSTUNNEL_TLS_VERIFY`,
   `NAAF_WSTUNNEL_DNS_RESOLVER`. The path prefix is
   `/etc/naaf/wstunnel.env`, not a key here.
-- SSH tunnel: `NAAF_SSHTUNNEL_ENABLED`, `NAAF_SSHTUNNEL_USER`. Requires
-  wstunnel.
+- SSH tunnel: `NAAF_SSHTUNNEL_ENABLED`, `NAAF_SSHTUNNEL_USER`,
+  `NAAF_SSHTUNNEL_RELAY_PORT`, `NAAF_UDP2TCP_VERSION`.
 - Proxy: `NAAF_PROXY_ENABLED`, `NAAF_PROXY_PORT`, `NAAF_PROXY_USER`.
 - Certificates: `NAAF_CERT_DIR`, `NAAF_ACME_ENABLED`, `NAAF_ACME_EMAIL`,
   `NAAF_ACME_SERVER`, `NAAF_ACME_DNS_API`, `NAAF_ACME_CHALLENGE_ALIAS`,
@@ -737,6 +735,6 @@ docs/CERTS.md           certificate store and DNS-01
 docs/EXIT.md            internet exit through one of this hub's clients
 docs/PROXY.md           SOCKS5 proxy
 docs/TROUBLESHOOTING.md handshake, DNS, full-tunnel, ws, ssh, sites, exit
-docs/SSHTUNNEL.md       SSH transport (depends on wstunnel)
+docs/SSHTUNNEL.md       SSH transport (udp-over-tcp, independent of wstunnel)
 docs/WSTUNNEL.md        TLS WebSocket transport
 ```

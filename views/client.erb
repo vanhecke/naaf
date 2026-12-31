@@ -2,8 +2,8 @@
 <% word, tone = peer_state(c) %>
 <% here = "/clients/#{c[:id]}" %>
 <%# One row per flavor the box can hand out. The ws pair appear only when
-    NAAF_WSTUNNEL_ENABLED=1; the ssh pair only when that flag and
-    NAAF_SSHTUNNEL_ENABLED=1 are both on. QR is offered for the three flavors
+    NAAF_WSTUNNEL_ENABLED=1; the ssh pair only when
+    NAAF_SSHTUNNEL_ENABLED=1. QR is offered for the three flavors
     a phone app accepts; the tunneled flavors carry PreUp hooks the mobile
     apps reject. %>
 <% modes = {
@@ -12,20 +12,11 @@
      "full" => ["Full tunnel", "All traffic goes through the hub" + (Naaf.db[:exits].where(enabled: true).count.positive? ? " and leaves through the internet exit." : " and leaves through its WAN.")],
      "split-ws" => ["Split over wstunnel", "Split tunnel carried over TLS on TCP. wg-quick only."],
      "split-ws-nodns" => ["Split over wstunnel, no DNS", "The same, keeping the device's resolver. wg-quick only."],
-     "split-ssh" => ["Split over SSH", "Split tunnel carried over SSH, then wstunnel. wg-quick only."],
-     "split-ssh-nodns" => ["Split over SSH, no DNS", "The same, keeping the device's resolver. wg-quick only."]
+     "split-ssh" => ["Split over SSH", "Split tunnel carried over SSH and udp-over-tcp. wg-quick, or the GUI app with the transport started by hand."],
+     "split-ssh-nodns" => ["Split over SSH, no DNS", "The same, keeping the device's resolver. wg-quick, or the GUI app with the transport started by hand."]
    } %>
 
 <p class="naaf-crumb"><a href="/clients">clients</a> &rsaquo; <%= h(c[:name]) %></p>
-
-<% if @sshtunnel_needs_wstunnel %>
-  <div class="nf-notice nf-notice--error" role="alert"><span>
-    <b>SSH tunnel is enabled but wstunnel is not.</b>
-    split&middot;ssh forwards to the hub's loopback wstunnel listener, so
-    both flags have to be on. Set <span class="nf-mono nf-mono--ink">NAAF_WSTUNNEL_ENABLED=1</span> and deploy,
-    or turn <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED</span> back off.
-  </span></div>
-<% end %>
 
 <% if @wstunnel_unprovisioned %>
   <%= render("partials/wstunnel_notice") %>
@@ -76,12 +67,11 @@
 <section class="nf-box nf-box--plain" id="ssh-key">
   <h2 class="nf-box__title">SSH tunnel key</h2>
   <div class="nf-box__body naaf-stack">
-    <% unless @sshtunnel && @wstunnel %>
+    <% unless @sshtunnel %>
       <div class="nf-notice nf-notice--info" role="status"><span>
         The SSH transport is offered only when
-        <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED=1</span> and
-        <span class="nf-mono nf-mono--ink">NAAF_WSTUNNEL_ENABLED=1</span>.
-        A key saved now is kept and becomes usable when both flags are on.
+        <span class="nf-mono nf-mono--ink">NAAF_SSHTUNNEL_ENABLED=1</span>.
+        A key saved now is kept and becomes usable when that flag is on.
       </span></div>
     <% end %>
     <p class="naaf-intro">
@@ -132,6 +122,18 @@
       </p>
     <% else %>
       <p class="nf-small">One of this client's routes covers the hub's own endpoint, so a split config cannot be built. Check <a href="/routing">routing</a>.</p>
+    <% end %>
+    <% if @sshtunnel && @flavors.include?("split-ssh") && !@sshtunnel_host.empty? %>
+      <div class="nf-notice nf-notice--info" role="status"><span>
+        <b>Without wg-quick.</b>
+        The macOS WireGuard app rejects PreUp/PostDown. Start the transport as
+        your user (no sudo), then import a downloaded split-ssh config with
+        those lines removed. Endpoint stays
+        <span class="nf-mono nf-mono--ink">127.0.0.1:51820</span>.
+        Use the private key that matches the public key pasted above.
+        <pre class="nf-mono nf-mono--ink">ssh -N -T -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com -o ServerAliveInterval=25 -i ~/.ssh/naaf-sshtunnel -L 127.0.0.1:18443:127.0.0.1:<%= h(@sshtunnel_relay_port) %> <%= h(@sshtunnel_user) %>@<%= h(@sshtunnel_host) %>
+udp2tcp --udp-listen 127.0.0.1:51820 --tcp-forward 127.0.0.1:18443</pre>
+      </span></div>
     <% end %>
   </div>
 </section>

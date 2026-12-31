@@ -139,11 +139,13 @@ def with_host_key_file(contents = SSH_HOST_PUB)
   end
 end
 
-# SSH flavors need both flags. wstunnel is the inner transport; without it
-# ConfigBuilder refuses to render. Also pins a fixture hub host key so a
-# download does not depend on the test machine's sshd.
+# SSH flavors need NAAF_SSHTUNNEL_ENABLED and a fixture hub host key so a
+# download does not depend on the test machine's sshd. Independent of wstunnel.
 def with_sshtunnel(overrides = {})
-  with_wstunnel({"NAAF_SSHTUNNEL_ENABLED" => "1"}.merge(overrides)) do
-    with_host_key_file { yield }
-  end
+  vars = {"NAAF_SSHTUNNEL_ENABLED" => "1"}.merge(overrides)
+  saved = vars.keys.to_h { |k| [k, ENV[k]] }
+  vars.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
+  with_host_key_file { yield }
+ensure
+  saved&.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
 end

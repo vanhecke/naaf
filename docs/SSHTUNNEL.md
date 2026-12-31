@@ -7,15 +7,16 @@ blocks or DPI's the TLS WebSocket, while still keeping a *split* tunnel
 alongside another VPN.
 
 It adds two client config flavors, `split-ssh` and `split-ssh-nodns`, and the
-server side they need: a restricted tunnel-only SSH user, off by default.
+server side they need: a restricted tunnel-only SSH user, a loopback
+`tcp2udp` relay, off by default.
 
-The design reuses the audited wstunnel path. The client opens an SSH local
-forward to the hub's loopback, then runs the same local wstunnel client the
-`ws` flavors use, pointed at the forwarded port. Datagram framing stays
-wstunnel's; nothing here is a raw UDP-to-TCP bridge.
+SSH `-L` forwards only TCP, so a UDP↔TCP framer runs on both ends.
+[Mullvad udp-over-tcp](https://github.com/mullvad/udp-over-tcp) length-prefixes
+datagrams (unlike socat) and runs unprivileged. The client runs `udp2tcp`;
+the hub runs `tcp2udp`. wstunnel is not involved. The `split-ws` flavors
+still use wstunnel and are unchanged.
 
-The SSH transport **depends on wstunnel being enabled**. Provisioning refuses
-the combination, and a `split-ssh` download is a 500 until both flags are on.
+The SSH transport does **not** depend on wstunnel.
 
 ---
 
@@ -24,23 +25,23 @@ the combination, and a `split-ssh` download is a 500 until both flags are on.
 ```
 wg-quick up laptop-ssh.conf
   │
-  ├─ PreUp:  ssh -N -L 127.0.0.1:18443:127.0.0.1:<wstunnel port>
+  ├─ PreUp:  ssh -N -L 127.0.0.1:18443:127.0.0.1:<relay port>
   │            naaf-tunnel@<hub>
   │                 │
   │                 │  SSH, outbound tcp/22
   │                 ▼
   │            sshd on the hub, Match User naaf-tunnel
-  │            permitopen 127.0.0.1:<wstunnel port> only
+  │            permitopen 127.0.0.1:<relay port> only
   │                 │
-  ├─ PreUp:  wstunnel client  ── binds 127.0.0.1:51820/udp
-  │            dials wss://127.0.0.1:18443
+  ├─ PreUp:  udp2tcp  ── binds 127.0.0.1:51820/udp
+  │            dials 127.0.0.1:18443/tcp
   │                 │
   └─ WireGuard  Endpoint = 127.0.0.1:51820
                                             │
-                     TLS WebSocket inside the SSH forward
+                     length-prefixed datagrams inside the SSH forward
                                             │
                                             ▼
-       naaf-wstunnel.service on the hub  (loopback via sshd)
+       naaf-udp2tcp.service on the hub  (tcp2udp, loopback via sshd)
                                             │
                      plain UDP to 127.0.0.1:<listen_port>
                                             │
@@ -53,14 +54,10 @@ the preshared key are exactly what the plain `split` flavor emits. What changes
 is only how the datagrams travel.
 
 Three ports appear in that diagram and they are unrelated. The client's local
-SSH forward is `18443` (`SSH_LOCAL_PORT`). The client's local wstunnel relay is
-`51820` (`WS_LOCAL_PORT`). The hub's wstunnel listener is `NAAF_WSTUNNEL_PORT`
-(default 443) and is reached only as `127.0.0.1` through the SSH session — the
-public tcp/443 path is not used.
-
-TLS still runs. The client dials `wss://127.0.0.1:18443` and presents the real
-endpoint (or `NAAF_WSTUNNEL_SNI`) as SNI, so certificate verification means the
-same thing it means for `split-ws`. See [`WSTUNNEL.md` §6–7](WSTUNNEL.md).
+SSH forward is `18443` (`SSH_LOCAL_PORT`). The client's local UDP relay is
+`51820` (`WS_LOCAL_PORT`). The hub's tcp2udp listener is
+`NAAF_SSHTUNNEL_RELAY_PORT` (default 41222) and is reached only as `127.0.0.1`
+through the SSH session.
 
 ---
 
@@ -69,30 +66,35 @@ same thing it means for `split-ws`. See [`WSTUNNEL.md` §6–7](WSTUNNEL.md).
 Server side, in `naaf.conf`:
 
 ```
-NAAF_WSTUNNEL_ENABLED=1
 NAAF_SSHTUNNEL_ENABLED=1
 NAAF_SSHTUNNEL_USER=naaf-tunnel
+NAAF_SSHTUNNEL_RELAY_PORT=41222
+NAAF_UDP2TCP_VERSION=0.4.0
 ```
+
+The defaults for the last two keys are already those values. An existing
+`naaf.conf` that predates them picks the defaults up; `40-app.sh` also
+appends missing keys on deploy.
 
 ```sh
 ./deploy.sh
 ```
 
 A plain full deploy is the simple path. **`./deploy.sh --step 67-sshtunnel` on
-its own is not enough**, for the same reasons `--step 65-wstunnel` is not:
-`--step` neither syncs the repo nor reinstalls `naaf.conf`, and 67 refuses to
-run unless wstunnel is already enabled. The long way:
+its own is not enough**: `--step` neither syncs the repo nor reinstalls
+`naaf.conf`. The long way:
 
 ```sh
 ./deploy.sh --sync
-for s in 20-system 60-certs 65-wstunnel 67-sshtunnel; do ./deploy.sh --step $s; done
+./deploy.sh --step 67-sshtunnel
 ./deploy.sh --verify
 ```
 
 **Everything is off unless the flag is 1.** The restricted user, the sshd
-drop-in, the AuthorizedKeysCommand, and the two client flavors appear together
-or not at all. tcp/22 is already open in the base firewall; this feature never
-writes `/etc/nftables.conf`.
+drop-in, the AuthorizedKeysCommand, the relay unit, and the two client flavors
+appear together or not at all. tcp/22 is already open in the base firewall;
+this feature never writes `/etc/nftables.conf`. The relay binds `127.0.0.1`
+only.
 
 The sshd change is a drop-in at `/etc/ssh/sshd_config.d/98-naaf-sshtunnel.conf`.
 Provisioning runs `sshd -t` before `systemctl reload ssh` (never restart) and
@@ -104,41 +106,58 @@ Once it is up, a client's page (`/clients/<id>`) grows two more downloads —
 use them needs an SSH **public** key pasted on that same page. Naaf never
 generates or stores the private key.
 
-If `NAAF_SSHTUNNEL_ENABLED=1` but wstunnel is off, `/clients` shows a red
-banner and the flavors are not offered.
-
 ### Turning it off
 
 Set `NAAF_SSHTUNNEL_ENABLED=0` and deploy. The drop-in is removed (again with
-`sshd -t` and reload), the AuthorizedKeysCommand is removed, and the flavors
-stop being offered. The system user is left in place, locked, with
-`/usr/sbin/nologin` — deleting an account sshd may still mention is how a
-disable path becomes a lockout. Client SSH public keys stay in the database
-so an off/on cycle does not force every client to paste again.
+`sshd -t` and reload), the AuthorizedKeysCommand is removed, the relay unit
+is stopped, and the flavors stop being offered. The system user is left in
+place, locked, with `/usr/sbin/nologin` — deleting an account sshd may still
+mention is how a disable path becomes a lockout. Client SSH public keys stay
+in the database so an off/on cycle does not force every client to paste again.
 
 ### What a deploy changes on the box
 
 | | enabled | disabled (the default) |
 |---|---|---|
-| packages | none beyond what the box already has (`openssh-server`, `sqlite3`) | — |
+| packages | `cargo` and `rustc` if they are not already present, to build the pinned udp-over-tcp tag | — |
 | user | `naaf-tunnel` (system, nologin, locked, home `/var/empty`) | left in place, unused |
 | sshd | drop-in `98-naaf-sshtunnel.conf` | drop-in removed |
 | command | `/usr/local/sbin/naaf-authorized-keys` | removed |
-| units | none | — |
+| units | `naaf-udp2tcp.service` (`tcp2udp` on loopback) | unit stopped and removed |
+| binaries | `/usr/local/bin/tcp2udp`, `/usr/local/bin/udp2tcp` | left in place |
 | firewall | unchanged | unchanged |
+
+`67-sshtunnel.sh` clones `mullvad/udp-over-tcp` at tag `v$NAAF_UDP2TCP_VERSION`
+and refuses to build unless `HEAD` is the commit pinned in that script.
+GitHub's generated source archives are not byte-stable, so the pin is the
+commit SHA, the same shape `60-certs.sh` uses for acme.sh. There is no
+GitHub release asset to checksum the way `65-wstunnel` does for wstunnel.
+Version **0.4.0** is the pin: 0.5.0 needs rustc 1.87, and Debian 13 ships
+1.85.
 
 ---
 
 ## 3. The client
 
-### 3.1 Install `ssh` and `wstunnel`
+### 3.1 Install `ssh` and `udp2tcp`
 
 The config will not come up without both. OpenSSH's `ssh` is already on
-macOS and on a typical Linux install. `wstunnel` is the same binary and the
-same version the `ws` flavors need — [`WSTUNNEL.md` §3.1](WSTUNNEL.md).
+macOS and on a typical Linux install.
 
-**Install both where root can see them**, and check `sudo ssh -V` and
-`sudo wstunnel --version`. wg-quick runs hooks as root.
+The udp-over-tcp README documents the CLI flags, not an install line.
+`Cargo.toml` builds the `udp2tcp` binary only with `--features clap`:
+
+```sh
+cargo install --git https://github.com/mullvad/udp-over-tcp --tag v0.4.0 --features clap --bin udp2tcp --locked
+```
+
+**For wg-quick, install it where root can see it**, and check
+`sudo udp2tcp --version`. wg-quick runs hooks as root.
+
+The macOS WireGuard app rejects `PreUp`/`PostDown`. That path is
+user-level: run `ssh` and `udp2tcp` as yourself, no sudo, and import a
+config with those lines removed. The client page prints the two commands.
+See §3.3.
 
 **Windows is not supported.** The hooks are POSIX shell.
 
@@ -161,6 +180,9 @@ sudo install -o root -g root -m 0600 ./naaf-sshtunnel /etc/wireguard/naaf-sshtun
 The path is a constant (`SSH_IDENTITY` in `lib/naaf/config_builder.rb`).
 wg-quick runs as root, so a key in `~/.ssh` is invisible to the hook.
 
+For the GUI-app path, keep the private key where your user can read it
+(the client page example uses `~/.ssh/naaf-sshtunnel`).
+
 Revoking is: clear the field on the client page, or disable or delete the
 client. `AuthorizedKeysCommand` reads the database on every login, so the
 **next** SSH attempt fails. SQLite stays the source of truth; there is no
@@ -173,11 +195,16 @@ next apply, and that is what actually cuts tunnel traffic. A lost laptop
 should be disabled (or deleted) as well as having the interface taken down
 if you still control it.
 
-### 3.3 wg-quick(8) only — there is no QR
+### 3.3 wg-quick(8), or the GUI app with the transport started by hand
 
 The ssh flavors emit `PreUp` and `PostDown`, same as the ws flavors.
 `GET /clients/:id/qr/split-ssh` returns **404 even when the transport is
 enabled**. Use `sudo wg-quick up ./name-ssh.conf`.
+
+The macOS WireGuard app can import the same file after `PreUp` and
+`PostDown` are removed, provided `ssh -N -L …` and `udp2tcp …` are already
+running as the user. The client page prints those two commands. They
+contain no private key.
 
 Download names: `-ssh.conf` and `-sshnd.conf`, hostname truncated so the
 stem fits wg-quick's 15-character limit.
@@ -192,10 +219,10 @@ PrivateKey = …
 Address = 10.8.0.2/32
 DNS = 10.8.0.1
 MTU = 1280
-PreUp = … guards: ssh, wstunnel, identity file, no live tunnel …
-PreUp = umask 077; printf … pinned host key … >known_hosts; nohup ssh -N -T -o StrictHostKeyChecking=yes … naaf-tunnel@vpn.example.com >…
-PreUp = umask 077; nohup wstunnel client -P <prefix> --tls-sni-override vpn.example.com -L 'udp://127.0.0.1:51820:…' wss://127.0.0.1:18443 >…
-PostDown = … reap wstunnel …
+PreUp = … guards: ssh, udp2tcp, identity file, no live tunnel …
+PreUp = umask 077; printf … pinned host key … >known_hosts; nohup ssh -N -T -o StrictHostKeyChecking=yes … -L 127.0.0.1:18443:127.0.0.1:41222 naaf-tunnel@vpn.example.com >…
+PreUp = umask 077; nohup udp2tcp --udp-listen 127.0.0.1:51820 --tcp-forward 127.0.0.1:18443 >…
+PostDown = … reap udp2tcp …
 PostDown = … reap ssh …
 
 [Peer]
@@ -207,10 +234,6 @@ PersistentKeepalive = 25
 ```
 
 `split-ssh-nodns` is the same file without the `DNS =` line.
-
-`--dns-resolver` is omitted: wstunnel dials `127.0.0.1`, and `ssh` resolved
-the hub in `PreUp`, before `set_dns`. The deadlock [`WSTUNNEL.md` §3.3](WSTUNNEL.md)
-describes cannot form on this path.
 
 The SSH hook uses:
 
@@ -275,31 +298,32 @@ covers the outer tcp/22 session; the PSK covers the inner tunnel.
 The first `PreUp` refuses, loudly, and tears the half-built interface down,
 when:
 
-- `ssh` or `wstunnel` is missing from root's `PATH`
+- `ssh` or `udp2tcp` is missing from root's `PATH`
 - `/etc/wireguard/naaf-sshtunnel` is missing
 - the SSH pidfile names a live `ssh`
-- the wstunnel pidfile names a live `wstunnel`
+- the udp2tcp pidfile names a live `udp2tcp`
+- the wstunnel pidfile names a live `wstunnel` (same local `51820`)
 
-The last two are the same constraint the ws flavors have: one local `51820`,
-and now one local `18443`. A `split-ws` and a `split-ssh` cannot be up
-together on one machine. A stale pidfile is not a collision.
+The last three are the same constraint the ws flavors have: one local
+`51820`, and now one local `18443`. A `split-ws` and a `split-ssh` cannot
+be up together on one machine. A stale pidfile is not a collision.
 
-`PostDown` reaps wstunnel first, then ssh, and removes both pidfiles. After
-`wg-quick down`, `pgrep -a wstunnel` and `pgrep -af 'ssh -N'` should come
+`PostDown` reaps udp2tcp first, then ssh, and removes both pidfiles. After
+`wg-quick down`, `pgrep -a udp2tcp` and `pgrep -af 'ssh -N'` should come
 back empty of these processes.
 
 Logs, truncated on every `up`:
 
 ```
 /var/log/naaf-sshtunnel.log
-/var/log/naaf-wstunnel.log
+/var/log/naaf-udp2tcp.log
 ```
 
 Pidfiles:
 
 ```
 /var/run/naaf-sshtunnel-18443.pid
-/var/run/naaf-wstunnel-51820.pid
+/var/run/naaf-udp2tcp-51820.pid
 ```
 
 `/var/run`, not `/run` — macOS has no `/run`. `%i` / `%I` never appear in a
@@ -307,9 +331,10 @@ hook, for the same reason as the ws flavors.
 
 ### 3.6 MTU
 
-Every ssh config carries `MTU = 1280`, the same constant as the ws flavors.
-The outer path is TCP (SSH), so an oversized MTU costs efficiency, never
-connectivity. The Settings MTU field does not move these configs.
+Every ssh config carries `MTU = 1280`. The outer path is TCP (SSH).
+udp-over-tcp adds a 2-byte length prefix per datagram. An oversized MTU
+costs efficiency, never connectivity. The Settings MTU field does not
+move these configs.
 
 ---
 
@@ -323,7 +348,7 @@ and home `/var/empty`. The drop-in `Match User` block sets:
 - `AuthorizedKeysCommand /usr/local/sbin/naaf-authorized-keys`
 - `AuthorizedKeysCommandUser naaf` (the uid that already owns `naaf.db`)
 - `AllowTcpForwarding local`
-- `PermitOpen 127.0.0.1:<wstunnel port>`
+- `PermitOpen 127.0.0.1:<relay port>`
 - no tty, no X11, no agent forwarding, no tun
 - `ForceCommand /bin/false`
 
@@ -338,6 +363,10 @@ A disabled client, a deleted client, or a client with no key produces no
 line. The helper's four-command vocabulary is unchanged: sshd reads the
 database as the `naaf` user, and nothing new is asked of `naaf-helper`.
 
+`naaf-udp2tcp.service` runs `tcp2udp --tcp-listen 127.0.0.1:<relay port>
+--udp-forward 127.0.0.1:<listen_port>` as a DynamicUser. It faces no public
+port.
+
 ---
 
 ## 5. Why there is no full-tunnel ssh flavor
@@ -351,13 +380,15 @@ on the download) and warns for plain `split`. [`WSTUNNEL.md` §5](WSTUNNEL.md).
 
 ## 6. Checking it
 
-`./deploy.sh --verify` section 8b. With the flag on it asserts: wstunnel is
-also on, the user exists with nologin and a locked password, the drop-in and
-the AuthorizedKeysCommand are installed, `sshd -t` passes, the effective
-config for `naaf-tunnel` permits only `127.0.0.1:<wstunnel port>`, a live
+`./deploy.sh --verify` section 8b. With the flag on it asserts: the relay
+unit is active and listens only on `127.0.0.1:<relay port>`, the user
+exists with nologin and a locked password, the drop-in and the
+AuthorizedKeysCommand are installed, `sshd -t` passes, the effective
+config for `naaf-tunnel` permits only `127.0.0.1:<relay port>`, a live
 `ssh naaf-tunnel@127.0.0.1` cannot get a shell, and root SSH is still
-accepted. With the flag off it asserts the drop-in is absent. In both
-branches, the base firewall still allows tcp/22.
+accepted. With the flag off it asserts the drop-in is absent and the
+relay is not running. In both branches, the base firewall still allows
+tcp/22.
 
 By hand, from a client:
 
@@ -366,7 +397,7 @@ sudo wg-quick up ./laptop-ssh.conf
 sudo wg show                       # a handshake within ~5 s
 ping -c3 10.8.0.1
 sudo tail /var/log/naaf-sshtunnel.log
-sudo tail /var/log/naaf-wstunnel.log
+sudo tail /var/log/naaf-udp2tcp.log
 sudo wg-quick down ./laptop-ssh.conf
 ```
 
@@ -374,12 +405,10 @@ sudo wg-quick down ./laptop-ssh.conf
 
 ## 7. Things that will bite you
 
-- **wstunnel must be enabled.** The SSH path forwards to its loopback port.
-  Enabling SSH alone is refused.
 - **`--step 67-sshtunnel` does not sync or install `naaf.conf`.** Start with
   `./deploy.sh --sync`.
-- **The private key is not in `~/.ssh`.** The hook runs as root and reads
-  `/etc/wireguard/naaf-sshtunnel`.
+- **The private key is not in `~/.ssh` for wg-quick.** The hook runs as root
+  and reads `/etc/wireguard/naaf-sshtunnel`.
 - **No public key on the client row** → the download is a 500. Paste the
   key on `/clients/<id>`.
 - **One tunnel at a time per machine**, and a ws config counts. §3.5.
@@ -396,3 +425,6 @@ sudo wg-quick down ./laptop-ssh.conf
 - **This feature never opens a port and never writes `/etc/nftables.conf`.**
   If tcp/22 is unreachable, the problem is the same SSH path root already
   uses.
+- **Debian 13's rustc is 1.85.** The hub builds udp-over-tcp 0.4.0. Do not
+  bump `NAAF_UDP2TCP_VERSION` to 0.5.0 without also bumping the commit pin
+  and providing a compiler that can build it.

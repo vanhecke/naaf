@@ -140,12 +140,19 @@ module Naaf
       "NAAF_WSTUNNEL_DNS_RESOLVER" => "dns://1.1.1.1",
 
       # SSH tunnel — WireGuard over tcp/22, for networks that pass only SSH or
-      # that DPI the TLS WebSocket. Off by default. Depends on wstunnel: the
-      # client SSH-forwards to the hub's loopback wstunnel port and the existing
-      # naaf-wstunnel daemon unwraps the datagrams. The flavors, the restricted
-      # user and the sshd drop-in appear together or not at all.
+      # that DPI the TLS WebSocket. Off by default. The client SSH-forwards to
+      # a loopback tcp2udp relay (Mullvad udp-over-tcp); wstunnel is not
+      # involved. The flavors, the restricted user, the sshd drop-in and the
+      # relay unit appear together or not at all.
+      #
+      # RELAY_PORT is loopback-only and must not clash with 22, 53, 443, 1080,
+      # 8080, 51820 or the client's local SSH forward 18443. VERSION is the
+      # mullvad/udp-over-tcp tag 67-sshtunnel.sh builds; the commit SHA is
+      # pinned in that script, not here.
       "NAAF_SSHTUNNEL_ENABLED" => "0",
       "NAAF_SSHTUNNEL_USER" => "naaf-tunnel",
+      "NAAF_SSHTUNNEL_RELAY_PORT" => "41222",
+      "NAAF_UDP2TCP_VERSION" => "0.4.0",
 
       # SOCKS5 proxy for split clients (per-app egress via the hub). Bound only
       # to settings.server_ip — never 0.0.0.0, never WAN — so the tunnel is the

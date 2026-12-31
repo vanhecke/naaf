@@ -1034,16 +1034,18 @@ describe "Naaf::App integration" do
     Naaf.db[:clients].where(id: long).update(
       ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvvLtcoN0YIB69BGdiBK8hGy9RqUCILP4IZot6JH2/h"
     )
-    with_sshtunnel do
-      names = Naaf::ConfigBuilder::FLAVORS.map do |flavor|
-        res = get("/clients/#{long}/config/#{flavor}")
-        expect(res.status).to be == 200
-        name = res.headers["content-disposition"][/filename="([^"]+)"/, 1]
-        expect(name).to be(:match?, /\A[a-zA-Z0-9_=+.-]{1,15}\.conf\z/)
-        name
+    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+      with_host_key_file do
+        names = Naaf::ConfigBuilder::FLAVORS.map do |flavor|
+          res = get("/clients/#{long}/config/#{flavor}")
+          expect(res.status).to be == 200
+          name = res.headers["content-disposition"][/filename="([^"]+)"/, 1]
+          expect(name).to be(:match?, /\A[a-zA-Z0-9_=+.-]{1,15}\.conf\z/)
+          name
+        end
+        # Truncation must not collapse two flavors onto one filename.
+        expect(names.uniq.length).to be == Naaf::ConfigBuilder::FLAVORS.length
       end
-      # Truncation must not collapse two flavors onto one filename.
-      expect(names.uniq.length).to be == Naaf::ConfigBuilder::FLAVORS.length
     end
   end
 
@@ -2631,10 +2633,17 @@ describe "Naaf::App integration" do
     end
   end
 
-  it "flags SSH tunnel enabled without wstunnel" do
+  it "offers split-ssh when the SSH flag is on and wstunnel is off" do
     login!
+    id = add_client("sshonly")
     ENV["NAAF_SSHTUNNEL_ENABLED"] = "1"
-    expect(get("/clients").body).to be(:include?, "SSH tunnel is enabled but wstunnel is not")
+    body = get("/clients/#{id}").body
+    expect(body).to be(:include?, "/config/split-ssh")
+    expect(body.include?("SSH tunnel is enabled but wstunnel is not")).to be == false
+    expect(body).to be(:include?, "Without wg-quick")
+    expect(body).to be(:include?, "udp2tcp --udp-listen 127.0.0.1:51820 --tcp-forward 127.0.0.1:18443")
+    expect(body).to be(:include?, "127.0.0.1:18443:127.0.0.1:41222")
+    expect(body.include?("PrivateKey")).to be == false
   ensure
     ENV.delete("NAAF_SSHTUNNEL_ENABLED")
   end

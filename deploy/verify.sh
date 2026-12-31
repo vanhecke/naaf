@@ -50,6 +50,7 @@ NAAF_CONF="${NAAF_CONF:-/etc/naaf/naaf.conf}"
 : "${NAAF_PROXY_USER:=naaf-proxy}"
 : "${NAAF_SSHTUNNEL_ENABLED:=0}"
 : "${NAAF_SSHTUNNEL_USER:=naaf-tunnel}"
+: "${NAAF_SSHTUNNEL_RELAY_PORT:=41222}"
 
 pass=0; fail=0; warn=0
 # Count files matching a glob. A glob that matches nothing stays literal, so the
@@ -309,10 +310,14 @@ echo
 echo "── 8b. SSH tunnel ──"
 # tcp/22 is already open for root. This section never inspects or changes
 # /etc/nftables.conf. The assertions are: the restricted user cannot get a
-# shell, cannot forward anywhere but the loopback wstunnel port, and root
-# SSH is still accepted.
+# shell, cannot forward anywhere but the loopback udp-over-tcp relay, the
+# relay listens only on 127.0.0.1, and root SSH is still accepted.
 if [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ]; then
-  ck "sshtunnel depends on wstunnel" "1" "$NAAF_WSTUNNEL_ENABLED"
+  ck "udp2tcp relay unit is active" "active" "$(systemctl is-active naaf-udp2tcp 2>/dev/null)"
+  ck "relay listens on 127.0.0.1:$NAAF_SSHTUNNEL_RELAY_PORT" "yes" \
+     "$(ss -ltnH "( sport = :$NAAF_SSHTUNNEL_RELAY_PORT )" | grep -q "127.0.0.1:$NAAF_SSHTUNNEL_RELAY_PORT" && echo yes || echo no)"
+  ck "relay does not listen off loopback" "0" \
+     "$(ss -ltnH "( sport = :$NAAF_SSHTUNNEL_RELAY_PORT )" | grep -vc "127.0.0.1:$NAAF_SSHTUNNEL_RELAY_PORT" || true)"
   ck "tunnel user exists" "yes" \
      "$(getent passwd "$NAAF_SSHTUNNEL_USER" >/dev/null && echo yes || echo no)"
   ck "tunnel user shell is nologin" "/usr/sbin/nologin" \
@@ -332,8 +337,8 @@ if [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ]; then
   has "tunnel user: no password" "passwordauthentication no" "$tun"
   has "tunnel user: no tty" "permittty no" "$tun"
   has "tunnel user: local forwards only" "allowtcpforwarding local" "$tun"
-  has "tunnel user: permitopen is loopback wstunnel" \
-      "permitopen 127.0.0.1:$NAAF_WSTUNNEL_PORT" "$tun"
+  has "tunnel user: permitopen is loopback relay" \
+      "permitopen 127.0.0.1:$NAAF_SSHTUNNEL_RELAY_PORT" "$tun"
   ck "tunnel user: permitopen is a single destination" "1" \
      "$(printf '%s\n' "$tun" | grep -c '^permitopen ')"
   has "tunnel user: no agent forwarding" "allowagentforwarding no" "$tun"
@@ -359,6 +364,10 @@ else
   note "SSH tunnel disabled" "NAAF_SSHTUNNEL_ENABLED=$NAAF_SSHTUNNEL_ENABLED"
   ck "sshd drop-in absent" "yes" \
      "$([ ! -f /etc/ssh/sshd_config.d/98-naaf-sshtunnel.conf ] && echo yes || echo no)"
+  ck "udp2tcp relay is not running" "no" \
+     "$(case "$(systemctl is-active naaf-udp2tcp 2>/dev/null)" in active) echo yes ;; *) echo no ;; esac)"
+  ck "nothing listening on tcp/$NAAF_SSHTUNNEL_RELAY_PORT" "0" \
+     "$(ss -ltnH "( sport = :$NAAF_SSHTUNNEL_RELAY_PORT )" | grep -c .)"
 fi
 # In both branches: the base firewall still has tcp/22, and this feature
 # never writes that file.

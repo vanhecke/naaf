@@ -24,9 +24,9 @@ module Naaf
     WS_FLAVORS = %w[split-ws split-ws-nodns].freeze
 
     # WireGuard over SSH: same split AllowedIPs as `split`, same wg-quick-only
-    # hooks as the ws flavors. The outer path is tcp/22; the inner path is the
-    # existing wstunnel client pointed at a local SSH forward of the hub's
-    # loopback wstunnel port. Depends on NAAF_WSTUNNEL_ENABLED=1.
+    # hooks as the ws flavors. The outer path is tcp/22; the inner path is
+    # Mullvad udp2tcp pointed at a local SSH forward of the hub's loopback
+    # tcp2udp relay. Independent of NAAF_WSTUNNEL_ENABLED.
     SSH_FLAVORS = %w[split-ssh split-ssh-nodns].freeze
     TUNNEL_FLAVORS = (WS_FLAVORS + SSH_FLAVORS).freeze
 
@@ -50,11 +50,14 @@ module Naaf
     WS_MTU = 1280
 
     # Local TCP port the client's ssh -L binds. Distinct from WS_LOCAL_PORT
-    # (the UDP relay) and from the hub's wstunnel port. A constant: one SSH
+    # (the UDP relay) and from the hub's relay port. A constant: one SSH
     # tunnel at a time per machine, same constraint as the ws flavors.
     SSH_LOCAL_PORT = 18443
     SSH_PIDFILE = "/var/run/naaf-sshtunnel-#{SSH_LOCAL_PORT}.pid".freeze
     SSH_LOGFILE = "/var/log/naaf-sshtunnel.log"
+    # Client-side udp2tcp binds the same local UDP port WireGuard dials.
+    UDP2TCP_PIDFILE = "/var/run/naaf-udp2tcp-#{WS_LOCAL_PORT}.pid".freeze
+    UDP2TCP_LOGFILE = "/var/log/naaf-udp2tcp.log"
     SSH_KNOWN_HOSTS = "/var/run/naaf-sshtunnel-known_hosts"
     # wg-quick runs hooks as root, so this is root's path, not the user's.
     SSH_IDENTITY = "/etc/wireguard/naaf-sshtunnel"
@@ -110,11 +113,13 @@ module Naaf
       # `systemctl try-restart naaf`) take effect without a code change.
       def wstunnel? = Config.bool("NAAF_WSTUNNEL_ENABLED")
 
-      # Intent only. Ready still needs wstunnel provisioned (path prefix) and,
-      # per client, an SSH public key on the row.
       def sshtunnel? = Config.bool("NAAF_SSHTUNNEL_ENABLED")
 
-      def sshtunnel_ready? = sshtunnel? && wstunnel_ready?
+      def sshtunnel_relay_port
+        port = Integer(Config["NAAF_SSHTUNNEL_RELAY_PORT"].to_s, 10)
+        raise ArgumentError, "NAAF_SSHTUNNEL_RELAY_PORT must be 1-65535" unless WS_PORT_RANGE.cover?(port)
+        port
+      end
 
       # Production always reads the hub's own file. Tests point this at a
       # fixture: the workstation that runs the suite has no host key.
@@ -142,7 +147,7 @@ module Naaf
       def available_flavors
         flavors = FLAVORS
         flavors -= WS_FLAVORS unless wstunnel?
-        flavors -= SSH_FLAVORS unless sshtunnel? && wstunnel?
+        flavors -= SSH_FLAVORS unless sshtunnel?
         flavors
       end
 
@@ -169,10 +174,6 @@ module Naaf
       raise ArgumentError, "flavor #{flavor} needs NAAF_WSTUNNEL_ENABLED=1" if ws && !self.class.wstunnel?
       if ssh
         raise ArgumentError, "flavor #{flavor} needs NAAF_SSHTUNNEL_ENABLED=1" unless self.class.sshtunnel?
-        unless self.class.wstunnel?
-          raise ArgumentError,
-            "flavor #{flavor} needs NAAF_WSTUNNEL_ENABLED=1 (the SSH transport forwards to the hub wstunnel listener)"
-        end
         if @client[:ssh_pubkey].to_s.strip.empty?
           raise ArgumentError, "client has no SSH public key — paste one on the client page"
         end
@@ -189,7 +190,7 @@ module Naaf
       tunneled = ws || ssh
       ep = tunneled ? "127.0.0.1:#{WS_LOCAL_PORT}" : endpoint
       mtu = tunneled ? WS_MTU : s[:mtu]
-      w = (ws || ssh) ? wstunnel_locals(ssh: ssh) : {}
+      w = ws ? wstunnel_locals : {}
       ws_endpoint = w[:endpoint]
       ws_guard = w[:guard]
       ws_preup = w[:preup]
@@ -201,6 +202,12 @@ module Naaf
       ssh_postdown = h[:postdown]
       ssh_endpoint = h[:endpoint]
       ssh_identity = SSH_IDENTITY
+      udp_preup = h[:udp_preup]
+      udp_postdown = h[:udp_postdown]
+      udp_install_note = h[:install_note]
+      ssh_relay_port = h[:relay_port]
+      ssh_user = h[:user]
+      ssh_host = h[:host]
       socks = self.class.proxy_listen(s[:server_ip])
       ERB.new(File.read(path), trim_mode: "-").result(binding)
     end
@@ -321,7 +328,7 @@ module Naaf
     # views/conf_*.erb are rendered by a bare ERB.new(...).result(binding), so
     # h() and Naaf::Format are not in scope there and <%= %> is raw by
     # construction — the escaping has to happen before the template sees it.
-    def wstunnel_locals(ssh: false)
+    def wstunnel_locals
       # Never interpolate a rejected value into the message: the path prefix is a
       # shared secret and this string reaches the journal through the error handler.
       prefix = self.class.path_prefix
@@ -336,9 +343,6 @@ module Naaf
 
       port = ws_port(Config["NAAF_WSTUNNEL_PORT"], "NAAF_WSTUNNEL_PORT")
       listen_port = ws_port(@s[:listen_port], "listen_port")
-      # SSH flavors dial 127.0.0.1, so SNI must be overridden to the name the
-      # certificate was issued for (or the operator's cover name). Verify still
-      # follows the operator SNI, not this dial override.
       verify = tls_verify?(sni)
 
       # The one genuinely broken combination, and the only one refused.
@@ -353,24 +357,16 @@ module Naaf
           "for the cover name (NAAF_ACME_ENABLED=1)"
       end
 
-      dial_host = ssh ? "127.0.0.1" : host
-      dial_port = ssh ? SSH_LOCAL_PORT : port
-      sni_override = if ssh
-        sni || host
-      else
-        sni
-      end
-
       {
-        endpoint: ssh ? "wss://127.0.0.1:#{SSH_LOCAL_PORT} (via SSH to #{host})" : "wss://#{host}:#{port}",
+        endpoint: "wss://#{host}:#{port}",
         guard: ws_guard_hook,
         # Keywords, not positionals: listen_port and port are both integers and
         # swapping them would produce a config that dials the wrong service on
         # both ends and still looks plausible.
-        preup: ws_preup_hook(prefix: prefix, verify: verify, sni: sni_override, listen_port: listen_port,
-          host: dial_host, port: dial_port, dns: !ssh),
+        preup: ws_preup_hook(prefix: prefix, verify: verify, sni: sni, listen_port: listen_port,
+          host: host, port: port),
         postdown: ws_postdown_hook,
-        sni_note: ssh ? ssh_sni_note(host, sni) : ws_sni_note(host, port, sni)
+        sni_note: ws_sni_note(host, port, sni)
       }
     end
 
@@ -409,14 +405,12 @@ module Naaf
         'time per machine, take the other one down first" >&2; exit 1 ;; esac'
     end
 
-    def ws_preup_hook(prefix:, verify:, sni:, listen_port:, host:, port:, dns: true)
+    def ws_preup_hook(prefix:, verify:, sni:, listen_port:, host:, port:)
       argv = ["nohup", "wstunnel", "client", "-P", prefix]
       argv << "--tls-verify-certificate" if verify
       argv.push("--tls-sni-override", sni) if sni
       # --dns-resolver breaks a DEADLOCK. Without it these flavors cannot come up
-      # on a machine that has never had the tunnel before. SSH flavors dial
-      # 127.0.0.1, so they skip the resolver: the name lookup already happened
-      # in the ssh PreUp, before set_dns.
+      # on a machine that has never had the tunnel before.
       #
       # The .conf sets `DNS = <server_ip>`, the resolver INSIDE the tunnel.
       # wg-quick runs this hook before set_dns, so wstunnel starts while the old
@@ -432,7 +426,7 @@ module Naaf
       # public resolver, and the restrictive networks these flavors exist for are
       # exactly the ones that may block that. There, use split-ws-nodns — it never
       # repoints DNS, so the deadlock cannot form in the first place.
-      resolver = dns ? ws_dns_resolver : nil
+      resolver = ws_dns_resolver
       argv.push("--dns-resolver", resolver) if resolver
       # The local bind address is PINNED. Never the short `udp://51820:...` form:
       # wstunnel's default bind for it was never established, and if it is
@@ -483,15 +477,6 @@ module Naaf
       "p=$(cat #{WS_PIDFILE} 2>/dev/null || true); " \
         'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *wstunnel) kill "$p" 2>/dev/null || true ;; esac; ' \
         "rm -f #{WS_PIDFILE}"
-    end
-
-    def ssh_sni_note(host, sni)
-      presented = sni || host
-      [
-        "# TLS/SNI: wstunnel dials wss://127.0.0.1:#{SSH_LOCAL_PORT} through the SSH forward,",
-        "# and presents #{presented} as SNI so the certificate name still matches.",
-        "# See docs/SSHTUNNEL.md and docs/WSTUNNEL.md."
-      ].join("\n")
     end
 
     # A comment block, not a hook — it exists so the person holding the file can
@@ -597,14 +582,20 @@ module Naaf
       user = Config["NAAF_SSHTUNNEL_USER"].to_s
       raise ArgumentError, "NAAF_SSHTUNNEL_USER is malformed" unless SSH_SAFE_USER.match?(user)
 
-      ws_port_n = ws_port(Config["NAAF_WSTUNNEL_PORT"], "NAAF_WSTUNNEL_PORT")
+      relay_port = self.class.sshtunnel_relay_port
       host_key = hub_host_key
 
       {
         endpoint: "#{user}@#{host}:22",
         guard: ssh_guard_hook,
-        preup: ssh_preup_hook(user: user, host: host, ws_port: ws_port_n, host_key: host_key),
-        postdown: ssh_postdown_hook
+        preup: ssh_preup_hook(user: user, host: host, relay_port: relay_port, host_key: host_key),
+        postdown: ssh_postdown_hook,
+        udp_preup: udp2tcp_preup_hook,
+        udp_postdown: udp2tcp_postdown_hook,
+        install_note: udp2tcp_install_note,
+        relay_port: relay_port,
+        user: user,
+        host: host
       }
     end
 
@@ -623,13 +614,17 @@ module Naaf
     def ssh_guard_hook
       'command -v ssh >/dev/null 2>&1 || { echo "naaf: ssh is not on PATH - ' \
         'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
-        'command -v wstunnel >/dev/null 2>&1 || { echo "naaf: wstunnel is not on PATH - ' \
-        'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
         "[ -f #{SSH_IDENTITY} ] || { echo \"naaf: SSH identity #{SSH_IDENTITY} is missing - " \
         'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
         "p=$(cat #{SSH_PIDFILE} 2>/dev/null || true); " \
         'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in ssh|*/ssh) ' \
         'echo "naaf: a naaf SSH tunnel is already running (pid $p) - one ssh config at a ' \
+        'time per machine, take the other one down first" >&2; exit 1 ;; esac; ' \
+        'command -v udp2tcp >/dev/null 2>&1 || { echo "naaf: udp2tcp is not on PATH - ' \
+        'see docs/SSHTUNNEL.md" >&2; exit 1; }; ' \
+        "p=$(cat #{UDP2TCP_PIDFILE} 2>/dev/null || true); " \
+        'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *udp2tcp) ' \
+        'echo "naaf: a naaf udp2tcp relay is already running (pid $p) - one tunnel config at a ' \
         'time per machine, take the other one down first" >&2; exit 1 ;; esac; ' \
         "p=$(cat #{WS_PIDFILE} 2>/dev/null || true); " \
         'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *wstunnel) ' \
@@ -637,7 +632,38 @@ module Naaf
         'time per machine, take the other one down first" >&2; exit 1 ;; esac'
     end
 
-    def ssh_preup_hook(user:, host:, ws_port:, host_key:)
+    def udp2tcp_preup_hook
+      # Bind addresses are PINNED to loopback. A 0.0.0.0 listen would make the
+      # laptop an open UDP relay from its LAN into the hub.
+      argv = [
+        "nohup", "udp2tcp",
+        "--udp-listen", "127.0.0.1:#{WS_LOCAL_PORT}",
+        "--tcp-forward", "127.0.0.1:#{SSH_LOCAL_PORT}"
+      ]
+      "umask 077; #{argv.join(" ")} >#{UDP2TCP_LOGFILE} 2>&1 & echo $! >#{UDP2TCP_PIDFILE}"
+    end
+
+    def udp2tcp_postdown_hook
+      "p=$(cat #{UDP2TCP_PIDFILE} 2>/dev/null || true); " \
+        'case "$(ps -p "${p:-0}" -o comm= 2>/dev/null)" in *udp2tcp) kill "$p" 2>/dev/null || true ;; esac; ' \
+        "rm -f #{UDP2TCP_PIDFILE}"
+    end
+
+    # The README documents the CLI flags, not an install line. Cargo.toml builds
+    # the udp2tcp binary only with --features clap (required-features on the
+    # bin). Pin the same tag the hub builds.
+    def udp2tcp_install_note
+      ver = Config["NAAF_UDP2TCP_VERSION"].to_s
+      [
+        "# Install udp2tcp (Mullvad udp-over-tcp). The README documents the flags;",
+        "# Cargo.toml builds the binary only with --features clap:",
+        "#   cargo install --git https://github.com/mullvad/udp-over-tcp --tag v#{ver} --features clap --bin udp2tcp --locked",
+        "# Then put it on PATH. wg-quick runs hooks as root, so check: sudo udp2tcp --version",
+        "# A user-level run (no sudo) is enough for the macOS WireGuard app; see the client page."
+      ].join("\n")
+    end
+
+    def ssh_preup_hook(user:, host:, relay_port:, host_key:)
       argv = [
         "nohup", "ssh", "-N", "-T",
         "-o", "BatchMode=yes",
@@ -652,7 +678,7 @@ module Naaf
         "-o", "UserKnownHostsFile=#{SSH_KNOWN_HOSTS}",
         "-o", "ServerAliveInterval=25",
         "-i", SSH_IDENTITY,
-        "-L", "127.0.0.1:#{SSH_LOCAL_PORT}:127.0.0.1:#{ws_port}",
+        "-L", "127.0.0.1:#{SSH_LOCAL_PORT}:127.0.0.1:#{relay_port}",
         "-p", "22",
         "#{user}@#{host}"
       ]
