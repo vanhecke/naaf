@@ -1,0 +1,63 @@
+# Install as /etc/systemd/system/naaf-udp2tcp.service.
+# The __PLACEHOLDERS__ are substituted by deploy/provision/67-sshtunnel.sh — NOT
+# by 40-app.sh. That step's loop is a fixed six-placeholder set shared by the two
+# Ruby units; this unit shares none of the six, and unlike those it is expected
+# to be absent from disk entirely whenever NAAF_SSHTUNNEL_ENABLED is not 1.
+#
+# What it does: accepts Mullvad udp-over-tcp frames on 127.0.0.1:__NAAF_SSHTUNNEL_RELAY_PORT__
+# and unwraps them as UDP datagrams to the kernel's WireGuard listener on
+# 127.0.0.1:__NAAF_LISTEN_PORT__. sshd's restricted naaf-tunnel user may
+# PermitOpen only that loopback TCP port. Nothing here faces the public
+# internet, and /etc/nftables.conf is unchanged. See docs/SSHTUNNEL.md.
+[Unit]
+Description=Naaf udp-over-tcp relay (WireGuard over SSH)
+Documentation=https://github.com/mullvad/udp-over-tcp
+# network.target and nothing else. Deliberately no ordering against wg-quick:
+# this forwards to a UDP port, so if the interface is not up yet the datagrams
+# are dropped and the client's 5s handshake retry covers the gap.
+After=network.target
+
+[Service]
+# Type=exec, not simple: systemd waits for the execve() itself to succeed, so a
+# missing binary fails the start instead of reporting `active` on a process that
+# died a millisecond later.
+Type=exec
+
+# DynamicUser, NOT User=naaf. This process holds no state. Running it as `naaf`
+# would put a relay compromise inside the uid that owns naaf.db.
+DynamicUser=yes
+
+# Loopback only. The TCP listen is what sshd forwards to; the UDP destination
+# is the kernel WireGuard socket. Neither address is reachable from the WAN.
+ExecStart=/usr/local/bin/tcp2udp \
+  --tcp-listen 127.0.0.1:__NAAF_SSHTUNNEL_RELAY_PORT__ \
+  --udp-forward 127.0.0.1:__NAAF_LISTEN_PORT__
+
+Restart=on-failure
+RestartSec=2
+
+# Unprivileged port, no capabilities.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# AF_INET for the TCP listen and the UDP forward. AF_NETLINK: the linux nix
+# crate enumerates sockets. No AF_INET6 — both addresses above are IPv4
+# literals. No AF_UNIX: systemd connects the journal stream before exec.
+RestrictAddressFamilies=AF_INET AF_NETLINK
+# NO ReadWritePaths. ProtectSystem=strict plus no exception means the whole
+# filesystem is read-only to this process. It has nothing to write.
+
+[Install]
+WantedBy=multi-user.target

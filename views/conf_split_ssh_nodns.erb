@@ -1,19 +1,25 @@
 # naaf split-ssh-nodns — split-ssh without the DNS line, for a client that keeps
-# its own resolver. WireGuard carried over SSH, for networks that pass only
-# tcp/22 and for sitting alongside another VPN's full tunnel.
+# its own resolver. WireGuard carried over SSH plus Mullvad udp-over-tcp, for
+# networks that pass only tcp/22 and for sitting alongside another VPN's full
+# tunnel. wstunnel is not involved.
 #
 # wg-quick(8) ONLY. The PreUp/PostDown lines below are why: wireguard-apple and
 # wireguard-android reject any [Interface] key outside
 # privatekey/listenport/address/dns/mtu, so this config cannot be imported by
-# QR or by the phone apps at all. `ssh` and `wstunnel` must be on root's PATH,
+# QR or by the phone apps at all. `ssh` and `udp2tcp` must be on root's PATH,
 # and the client's SSH private key must be at <%= ssh_identity %>.
 #
 # Endpoint below is the local relay this file starts on your own machine; the
-# real server is reached as <%= ssh_endpoint %>, then <%= ws_endpoint %>.
+# real server is reached as <%= ssh_endpoint %>, then udp-over-tcp through the
+# SSH forward to 127.0.0.1:<%= ssh_relay_port %> on the hub.
 # wg-quick brings the interface up and starts the tunnel together, so the first
 # handshake can take up to 5 seconds while WireGuard retries. That is expected.
 #
-<%= ws_sni_note %>
+# MTU 1280: the outer path is TCP (SSH). udp-over-tcp adds a 2-byte length
+# prefix per datagram. Over TCP an oversized MTU costs efficiency, never
+# connectivity, so this stays at the IPv6 minimum.
+#
+<%= udp_install_note %>
 <% if socks -%>
 # SOCKS5 (per-app on split): <%= socks %>
 <% end -%>
@@ -23,8 +29,8 @@ Address = <%= client[:wg_ip] %>/32
 MTU = <%= mtu %>
 PreUp = <%= ssh_guard %>
 PreUp = <%= ssh_preup %>
-PreUp = <%= ws_preup %>
-PostDown = <%= ws_postdown %>
+PreUp = <%= udp_preup %>
+PostDown = <%= udp_postdown %>
 PostDown = <%= ssh_postdown %>
 
 [Peer]

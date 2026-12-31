@@ -25,20 +25,20 @@ fi
 
 : "${NAAF_SSHTUNNEL_ENABLED:=0}"
 : "${NAAF_SSHTUNNEL_USER:=naaf-tunnel}"
-: "${NAAF_WSTUNNEL_PORT:=443}"
+: "${NAAF_SSHTUNNEL_RELAY_PORT:=41222}"
 : "${NAAF_DB:=/var/lib/naaf/naaf.db}"
 
 [ "$NAAF_SSHTUNNEL_ENABLED" = "1" ] || exit 0
 [ "$user" = "$NAAF_SSHTUNNEL_USER" ] || exit 0
 [ -r "$NAAF_DB" ] || exit 0
 
-case "$NAAF_WSTUNNEL_PORT" in
+case "$NAAF_SSHTUNNEL_RELAY_PORT" in
   "" | *[!0-9]*) exit 0 ;;
 esac
 
 # Options are ours, never taken from the stored key. The UI stores type+blob
-# only. permitopen is exactly the hub loopback wstunnel port.
-opts="restrict,port-forwarding,permitopen=\"127.0.0.1:${NAAF_WSTUNNEL_PORT}\",command=\"/bin/false\""
+# only. permitopen is exactly the hub loopback udp-over-tcp relay port.
+opts="restrict,port-forwarding,permitopen=\"127.0.0.1:${NAAF_SSHTUNNEL_RELAY_PORT}\",command=\"/bin/false\""
 
 # sqlite3 -separator is unused: we print one key per line from a single column.
 # Keys were whitelist-validated on insert; still skip anything that is not a

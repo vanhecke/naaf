@@ -234,18 +234,26 @@ NAAF_WSTUNNEL_DNS_RESOLVER=dns://1.1.1.1
 # DPI the TLS WebSocket. Adds split-ssh and split-ssh-nodns. See
 # docs/SSHTUNNEL.md.
 #
-# Off by default. Depends on NAAF_WSTUNNEL_ENABLED=1: the client opens
-# `ssh -L` to this box's loopback and the existing naaf-wstunnel daemon
-# unwraps the datagrams. Enabling this without wstunnel is refused at
-# provision time and at config download.
+# Off by default. Independent of wstunnel: the client opens `ssh -L` to
+# this box's loopback relay port, and naaf-udp2tcp (Mullvad tcp2udp)
+# unwraps the length-prefixed datagrams onto the WireGuard listener.
 #
-# Does not open a new firewall port — tcp/22 is already accepted. The
-# restricted user NAAF_SSHTUNNEL_USER has no shell, no pty, and may
-# forward only to 127.0.0.1:NAAF_WSTUNNEL_PORT. Per-client SSH public
-# keys are pasted on the client page; naaf never generates or stores
-# the private key.
+# Does not open a new firewall port — tcp/22 is already accepted, and the
+# relay binds 127.0.0.1 only. The restricted user NAAF_SSHTUNNEL_USER has
+# no shell, no pty, and may forward only to
+# 127.0.0.1:NAAF_SSHTUNNEL_RELAY_PORT. Per-client SSH public keys are
+# pasted on the client page; naaf never generates or stores the private
+# key.
+#
+# RELAY_PORT default 41222 avoids 22, 53, 443, 1080, 8080, 51820 and the
+# client's local SSH forward 18443. VERSION is the mullvad/udp-over-tcp
+# tag 67-sshtunnel.sh clones and builds; leave it at the pinned default
+# unless you are deliberately bumping both the tag and the commit in that
+# script.
 NAAF_SSHTUNNEL_ENABLED=0
 NAAF_SSHTUNNEL_USER=naaf-tunnel
+NAAF_SSHTUNNEL_RELAY_PORT=41222
+NAAF_UDP2TCP_VERSION=0.4.0
 
 # ──────────────────────────────────────────────────────────── SOCKS5 proxy
 # A tunnel-only SOCKS5 listen on the hub IP so split clients can send

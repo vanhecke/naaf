@@ -50,10 +50,16 @@ describe "SSH tunnel transport" do
     expect(render_error("split-ssh")).to be =~ /NAAF_SSHTUNNEL_ENABLED/
   end
 
-  it "refuses to render ssh flavors when wstunnel is off" do
+  it "offers ssh flavors when SSH is on and wstunnel is off" do
     ENV["NAAF_SSHTUNNEL_ENABLED"] = "1"
-    expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == false
-    expect(render_error("split-ssh")).to be =~ /NAAF_WSTUNNEL_ENABLED/
+    expect(Naaf::ConfigBuilder.wstunnel?).to be == false
+    expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == true
+    expect(Naaf::ConfigBuilder.available?("split-ws")).to be == false
+    with_host_key_file do
+      conf = build("split-ssh")
+      expect(conf).to be(:include?, "udp2tcp --udp-listen 127.0.0.1:51820")
+      expect(hooks(conf).join.include?("wstunnel client")).to be == false
+    end
   ensure
     ENV.delete("NAAF_SSHTUNNEL_ENABLED")
   end
@@ -88,29 +94,40 @@ describe "SSH tunnel transport" do
     end
   end
 
-  it "opens an SSH local forward then the same local wstunnel client" do
+  it "opens an SSH local forward then a local udp2tcp relay" do
     with_sshtunnel do
-      h = hooks(build("split-ssh"))
+      conf = build("split-ssh")
+      h = hooks(conf)
       expect(h.size).to be == 5
       h.each { |hook| expect(bash_error(hook)).to be_nil }
       expect(h[1]).to be(:include?, "ssh -N -T")
-      expect(h[1]).to be(:include?, "-L 127.0.0.1:18443:127.0.0.1:443")
+      expect(h[1]).to be(:include?, "-L 127.0.0.1:18443:127.0.0.1:41222")
       expect(h[1]).to be(:include?, "naaf-tunnel@203.0.113.5")
       expect(h[1]).to be(:include?, "-i /etc/wireguard/naaf-sshtunnel")
       expect(h[1]).to be(:include?, "StrictHostKeyChecking=yes")
       expect(h[1]).to be(:include?, "HostKeyAlgorithms=ssh-ed25519")
       expect(h[1]).to be(:include?,
         "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com")
+      expect(h[1]).to be(:include?, "BatchMode=yes")
+      expect(h[1]).to be(:include?, "ExitOnForwardFailure=yes")
+      expect(h[1]).to be(:include?, "ServerAliveInterval=25")
       expect(h[1].include?("accept-new")).to be == false
       expect(h[1]).to be(:include?, "umask 077")
       expect(h[1]).to be(:include?, "203.0.113.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT")
       expect(h[1]).to be(:include?, "[203.0.113.5]:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAg7y/w4LdD8GkslHR6hzYMksA/+e9Z6/fIGuNICmKhT")
       expect(h[1]).to be(:include?, ">/var/run/naaf-sshtunnel-known_hosts")
-      expect(h[2]).to be(:include?, "wstunnel client")
-      expect(h[2]).to be(:include?, "wss://127.0.0.1:18443")
-      expect(h[2]).to be(:include?, "--tls-sni-override 203.0.113.5")
-      expect(h[2].include?("--dns-resolver")).to be == false
-      expect(h[2]).to be(:include?, "udp://127.0.0.1:51820:127.0.0.1:51820?timeout_sec=0")
+      expect(h[2]).to be(:include?, "udp2tcp --udp-listen 127.0.0.1:51820 --tcp-forward 127.0.0.1:18443")
+      expect(h[2].include?("wstunnel")).to be == false
+      expect(h.join.include?("wstunnel client")).to be == false
+      expect(h[3]).to be(:include?, "udp2tcp")
+      expect(h[4]).to be(:include?, "ssh")
+    end
+  end
+
+  it "lets NAAF_SSHTUNNEL_RELAY_PORT move only the hub side of the SSH forward" do
+    with_sshtunnel("NAAF_SSHTUNNEL_RELAY_PORT" => "41223") do
+      preup = hooks(build("split-ssh"))[1]
+      expect(preup).to be(:include?, "-L 127.0.0.1:18443:127.0.0.1:41223")
     end
   end
 
@@ -126,7 +143,7 @@ describe "SSH tunnel transport" do
   end
 
   it "refuses to render when the hub host key cannot be read" do
-    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+    with_sshtunnel do
       with_host_key_file(nil) do
         expect(render_error("split-ssh")).to be =~ /host key .* missing or unreadable/
       end
@@ -134,7 +151,7 @@ describe "SSH tunnel transport" do
   end
 
   it "refuses a host key file that is not an ed25519 public key" do
-    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+    with_sshtunnel do
       with_host_key_file("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC not-ed25519") do
         expect(render_error("split-ssh")).to be =~ /host key .* missing or malformed/
       end
@@ -155,6 +172,8 @@ describe "SSH tunnel transport" do
       guard = hooks(build("split-ssh")).first
       expect(guard).to be(:include?, "already running")
       expect(guard).to be(:include?, "/etc/wireguard/naaf-sshtunnel")
+      expect(guard).to be(:include?, "udp2tcp")
+      expect(guard.include?("wstunnel is not on PATH")).to be == false
       expect(guard.include?("%i")).to be == false
     end
   end
@@ -168,7 +187,7 @@ describe "AuthorizedKeysCommand projection" do
   def project(db_path, env = {})
     cmd = ["env", "NAAF_CONF=/dev/null", "NAAF_DB=#{db_path}",
       "NAAF_SSHTUNNEL_ENABLED=1", "NAAF_SSHTUNNEL_USER=naaf-tunnel",
-      "NAAF_WSTUNNEL_PORT=443"]
+      "NAAF_SSHTUNNEL_RELAY_PORT=41222"]
     user = env.delete("USER_ARG") || "naaf-tunnel"
     env.each { |k, v| cmd << "#{k}=#{v}" }
     cmd += [script_path, user, "ssh-ed25519", "AAAA"]
@@ -190,7 +209,7 @@ describe "AuthorizedKeysCommand projection" do
     out = project(@path)
     expect(out).to be(:include?, SSH_PUB)
     expect(out.include?(SSH_PUB_2)).to be == false
-    expect(out).to be(:include?, "restrict,port-forwarding,permitopen=\"127.0.0.1:443\"")
+    expect(out).to be(:include?, "restrict,port-forwarding,permitopen=\"127.0.0.1:41222\"")
     expect(out).to be(:include?, "command=\"/bin/false\"")
     expect(out.lines.length).to be == 1
   end

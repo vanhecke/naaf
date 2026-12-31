@@ -571,9 +571,19 @@ describe Naaf::ConfigBuilder do
       expect(Naaf::ConfigBuilder.available?("split-ws")).to be == true
       expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == false
     end
-    with_sshtunnel do
-      expect(Naaf::ConfigBuilder.available_flavors).to be == Naaf::ConfigBuilder::FLAVORS
+    ENV["NAAF_SSHTUNNEL_ENABLED"] = "1"
+    begin
+      expect(Naaf::ConfigBuilder.available_flavors).to be == %w[split split-nodns full split-ssh split-ssh-nodns]
       expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == true
+      expect(Naaf::ConfigBuilder.available?("split-ws")).to be == false
+    ensure
+      ENV.delete("NAAF_SSHTUNNEL_ENABLED")
+    end
+    with_sshtunnel do
+      expect(Naaf::ConfigBuilder.available?("split-ssh")).to be == true
+    end
+    with_wstunnel("NAAF_SSHTUNNEL_ENABLED" => "1") do
+      expect(Naaf::ConfigBuilder.available_flavors).to be == Naaf::ConfigBuilder::FLAVORS
     end
   end
 
